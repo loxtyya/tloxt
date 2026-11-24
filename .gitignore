@@ -1,0 +1,4 @@
+/target
+.env
+telegram.session
+/tui/telegram.session
