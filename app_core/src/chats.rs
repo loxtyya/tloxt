@@ -1,5 +1,8 @@
+use std::fmt::{Display, write};
+
 use grammers_client::{
-    Client,
+    Client, InvocationError,
+    message::Message,
     peer::Peer,
     tl::{self, enums::UserStatus},
 };
@@ -52,6 +55,7 @@ pub struct DialogRow {
     pub is_channel: bool,
 }
 
+#[derive(Debug)]
 pub struct MessageRow {
     pub id: i32,
     pub peer_id: PeerRef,
@@ -83,6 +87,77 @@ pub struct MessageRow {
     pub comments: i32,
     // probably in the future:
     // pub buttons: Vec<Vec<InlineButton>>
+}
+
+impl MessageRow {
+    pub async fn new(telegram: Option<&Telegram>, message: Message) -> AppResult<Self> {
+        // NOTE: mark_as_read takes to much time so it's commented for a while
+        // if we are looking at this messag it meand that we have read it
+        // message.mark_as_read().await;
+
+        let id = message.id();
+        let peer_id = message.peer_ref().await?.unwrap();
+
+        let mut text = message.text().to_string();
+        if text.is_empty() {
+            text = String::from("Message type not supported yet")
+        }
+        let date = message.date().to_string();
+
+        let edited = message.edit_hide();
+        // TODO: message editing by message.edit()
+        let listened = message.media_unread();
+        let outgoing = message.outgoing();
+
+        // download media to the path set by telegram struct or do nothing if no telegram struct
+        let file_name = match telegram {
+            Some(telegram) => match message.media() {
+                Some(_) => {
+                    let mut dowload_path = telegram.download_path().await;
+                    if message.download_media(&dowload_path).await.is_err() {
+                        dowload_path.clear();
+                    }
+                    Some(dowload_path)
+                }
+                None => None,
+            },
+            None => None,
+        };
+        // let file_name = None;
+
+        let reply_to_id = message.reply_to_message_id();
+
+        let post = message.post();
+
+        // if it's a post then replyes for this message are it's comments
+        let comments = match post {
+            true => message.reply_count().unwrap_or(0),
+            false => 0,
+        };
+
+        let mut sender_name = String::new();
+        if !post && telegram.is_some() {
+            sender_name = match message.sender().unwrap() {
+                Peer::User(user) => user.full_name().to_string(),
+                other => other.name().unwrap_or_default().to_owned(),
+            };
+        }
+
+        Ok(MessageRow {
+            id,
+            peer_id,
+            sender_name,
+            text,
+            date,
+            edited,
+            listened,
+            outgoing,
+            file_name,
+            reply_to_id,
+            post,
+            comments,
+        })
+    }
 }
 
 impl Telegram {
@@ -152,77 +227,49 @@ impl Telegram {
         Ok(dialog_rows)
     }
 
+    /// Updates dialogs when a new message sent (because it can be a new dialog)
+    pub async fn update_dialogs(&mut self, message: &MessageRow) {
+        // if a message is from some existing chat => update the last message from chat
+        // else => update all dialogs, because it's a new dialog
+        if self
+            .dialogs
+            .iter()
+            .any(|dialog_row| dialog_row.id == message.peer_id)
+        {
+            let dialog_row = self
+                .dialogs
+                .iter_mut()
+                .find(|dialog_row| dialog_row.id == message.peer_id)
+                .unwrap();
+            dialog_row.last_message = message.text.clone();
+            dialog_row.last_date = message.date.clone();
+        } else {
+            self.dialogs = Telegram::get_dialogs(&self.client).await.unwrap();
+        }
+    }
+
     pub async fn get_chat(&self, peer: PeerRef, client: &Client) -> AppResult<Vec<MessageRow>> {
         let mut messages = client.iter_messages(peer).limit(50);
 
         let mut message_vec = vec![];
 
         while let Some(message) = messages.next().await? {
-            // NOTE: mark_as_read takes to much time so it's commented for a while
-            // if we are looking at this messag it meand that we have read it
-            // message.mark_as_read().await;
-
-            let id = message.id();
-            let peer_id = message.peer_ref().await?.unwrap();
-
-            let mut text = message.text().to_string();
-            if text.is_empty() {
-                text = String::from("Message type not supported yet")
-            }
-            let date = message.date().to_string();
-
-            let edited = message.edit_hide();
-            // TODO: message editing by message.edit()
-            let listened = message.media_unread();
-            let outgoing = message.outgoing();
-
-            let file_name = match message.media() {
-                Some(_) => {
-                    let mut dowload_path = self.download_path().await;
-                    if message.download_media(&dowload_path).await.is_err() {
-                        dowload_path.clear();
-                    }
-                    Some(dowload_path)
-                }
-                None => None,
-            };
-            // let file_name = None;
-
-            let reply_to_id = message.reply_to_message_id();
-
-            let post = message.post();
-
-            // if it's a post then replyes for this message are it's comments
-            let comments = match post {
-                true => message.reply_count().unwrap_or(0),
-                false => 0,
-            };
-
-            let mut sender_name = String::new();
-            if !post {
-                sender_name = match message.sender().unwrap() {
-                    Peer::User(user) => user.full_name(),
-                    other => other.name().unwrap_or_default().to_owned(),
-                };
-            }
-
-            message_vec.push(MessageRow {
-                id,
-                peer_id,
-                sender_name,
-                text,
-                date,
-                edited,
-                listened,
-                outgoing,
-                file_name,
-                reply_to_id,
-                post,
-                comments,
-            })
+            message_vec.push(MessageRow::new(Some(self), message).await.unwrap());
         }
 
         Ok(message_vec)
+    }
+
+    pub async fn edit_message(&mut self, peer: PeerRef, message_id: i32, input: &str) {
+        match self.client.edit_message(peer, message_id, input).await {
+            Ok(_) => {}
+            Err(InvocationError::Rpc(err)) if err.name == "MESSAGE_NOT_MODIFIED" => {
+                // Сообщение уже имеет текст "test", ничего делать не нужно
+            }
+            Err(e) => {
+                eprintln!("Ошибка при редактировании сообщения: {e}");
+            }
+        }
     }
 
     async fn download_path(&self) -> String {
@@ -231,5 +278,19 @@ impl Telegram {
         download_path.push_str("test/");
 
         download_path
+    }
+}
+
+impl Display for Presence {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.kind {
+            "online" => write!(f, " online "),
+            "offline" => write!(f, " last seen at {} ", self.at),
+            "recently" => write!(f, " last seen recently "),
+            "week" => write!(f, " last seen in a week "),
+            "month" => write!(f, " last seen in a month "),
+            "hidden" => write!(f, " hidden "),
+            _ => write!(f, ""),
+        }
     }
 }

@@ -7,7 +7,7 @@ use app_core::chats::DialogRow;
 use app_core::{Telegram, chats::MessageRow};
 use ratatui::widgets::{ListItem, ListState};
 
-use crate::ui::extra;
+use crate::ui::chats_widget;
 
 // for a while only 2 state, in future there are be more of them
 pub enum AppState {
@@ -17,6 +17,8 @@ pub enum AppState {
     Messages,
     // input when user is writing in messages state
     Input,
+    // when editing the existring message
+    EditMessage,
 }
 
 pub struct App {
@@ -39,7 +41,7 @@ pub struct App {
 
 impl App {
     pub fn new(telegram: Telegram) -> Self {
-        let chats = extra::chats_widget(&telegram.dialogs);
+        let chats = chats_widget(&telegram.dialogs);
         let mut chosen_chat = ListState::default();
         chosen_chat.select(Some(0));
         App {

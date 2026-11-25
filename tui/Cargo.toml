@@ -10,3 +10,4 @@ tokio = { version = "1.54.1", features = ["full"] }
 app_core = { path = "../app_core/" }
 opaline = "0.4.2"
 futures = "0.3.34"
+notify-rust = "4.19.0"

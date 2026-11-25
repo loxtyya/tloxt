@@ -1,12 +1,16 @@
 use std::time::Duration;
 
-use app_core::{Telegram, handle_update, send_message};
+use app_core::{Telegram, chats::MessageRow, handle_update, send_message, update::UpdateHandle};
 use crossterm::event::{Event, EventStream, KeyCode};
 use futures::StreamExt;
+use notify_rust::Notification;
 use ratatui::{backend::Backend, widgets::ListState};
 use tokio::{sync::mpsc, time::interval};
 
-use crate::app::{App, AppState};
+use crate::{
+    app::{App, AppState},
+    ui::chats_widget,
+};
 
 impl App {
     /// The main function of running app that init render, handle all update and other
@@ -26,7 +30,7 @@ impl App {
         let mut animation_phase: f64 = 0.0;
 
         // Канал для результатов фоновых задач (например, загрузка данных)
-        let (update_tx, mut update_rx) = mpsc::channel::<String>(100);
+        let (update_tx, mut update_rx) = mpsc::channel::<UpdateHandle>(100);
 
         while !self.should_quit {
             tokio::select! {
@@ -52,6 +56,25 @@ impl App {
 
                 // updates from telegram
                 Some(result) = update_rx.recv() => {
+                    match result {
+                        UpdateHandle::NewMessage(message) => {
+                            self.update_dialogs(&message).await;
+
+                            match self.is_current_chat(&message) {
+                                // TODO: opening chat again => current chosen message clears
+                                // I should make another fn for this
+                                true => self.open_chat().await,
+                                false => self.send_notification(&message),
+                            }
+                        },
+                        UpdateHandle::EditedMessage(message) => {
+                            // TODO: the same
+                            if self.is_current_chat(&message) {
+                                self.open_chat().await;
+                            }
+                        },
+                        _ => (),
+                    }
                 }
             }
         }
@@ -83,13 +106,21 @@ impl App {
                     },
                     KeyCode::Char('j') => self.chosen_message.as_mut().unwrap().select_next(),
                     KeyCode::Char('k') => self.chosen_message.as_mut().unwrap().select_previous(),
+                    KeyCode::Char('e') => self.editing_message(),
                     _ => (),
                 },
                 AppState::Input => match key.code {
-                    KeyCode::Esc => self.close_chat(),
+                    KeyCode::Esc => self.app_state = AppState::Messages,
                     KeyCode::Char(value) => self.type_input(value),
                     KeyCode::Backspace => self.delete_input(),
                     KeyCode::Enter => self.send_message().await,
+                    _ => (),
+                },
+                AppState::EditMessage => match key.code {
+                    KeyCode::Esc => self.app_state = AppState::Messages,
+                    KeyCode::Char(value) => self.type_input(value),
+                    KeyCode::Backspace => self.delete_input(),
+                    KeyCode::Enter => self.edit_message().await,
                     _ => (),
                 },
             }
@@ -120,7 +151,10 @@ impl App {
     /// Get out of chat and come back to dialogs screen
     /// Clear all loaded messages of chat
     fn close_chat(&mut self) {
+        // clear the current input
+        self.input = None;
         self.app_state = AppState::Dialogs;
+        // clear messages of the dialog
         self.messages = None;
     }
 
@@ -135,12 +169,20 @@ impl App {
     /// Delete last char input and make input None if it was the last char
     /// Also returns to message watching in that case
     fn delete_input(&mut self) {
-        if let Some(input) = &mut self.input {
-            input.pop();
-            if input.is_empty() {
-                self.input = None;
-                self.app_state = AppState::Messages;
+        match &self.app_state {
+            AppState::Input => {
+                if let Some(input) = &mut self.input {
+                    input.pop();
+                    if input.is_empty() {
+                        self.input = None;
+                        self.app_state = AppState::Messages;
+                    }
+                }
             }
+            AppState::EditMessage => {
+                self.input.as_mut().unwrap().pop();
+            }
+            _ => (),
         }
     }
 
@@ -168,5 +210,88 @@ impl App {
 
         self.input = None;
         self.app_state = AppState::Messages;
+    }
+
+    fn is_current_chat(&self, message: &MessageRow) -> bool {
+        match &self.messages {
+            Some(messages) => messages[0].peer_id == message.peer_id,
+            None => false,
+        }
+    }
+
+    fn send_notification(&mut self, message: &MessageRow) {
+        if self
+            .telegram
+            .dialogs
+            .iter()
+            .any(|dialog_row| dialog_row.id == message.peer_id)
+        {
+            // find this dialog_row if it is and add it new unread message
+            // if did't find => it's a new chat => we need to update chats
+            // maybe it's to long, we should only get new chat, not updating all of them, but we
+            // have what we have
+            if let Some(dialog_row) = self
+                .telegram
+                .dialogs
+                .iter_mut()
+                .find(|dialog_row| dialog_row.id == message.peer_id)
+            {
+                dialog_row.unread += 1;
+                Notification::new()
+                    .summary("New message")
+                    .body(&message.text)
+                    .timeout(5000)
+                    .show()
+                    .unwrap();
+            }
+        }
+    }
+
+    async fn update_dialogs(&mut self, message: &MessageRow) {
+        self.telegram.update_dialogs(message).await;
+
+        // TODO: it can add new dialog and then chosen dialog may become incrrect
+        let chats = chats_widget(&self.telegram.dialogs);
+
+        self.chats = chats;
+    }
+
+    fn editing_message(&mut self) {
+        // get the selected message
+        let message = self
+            .messages
+            .as_ref()
+            .unwrap()
+            .get(self.chosen_message.unwrap().selected().unwrap())
+            .unwrap();
+
+        // if there's no text for this message
+        if message.text == "Message type not supported yet" {
+            return;
+        }
+
+        // if other user sent this message => do nothing, we can't edit it
+        if !message.outgoing {
+            return;
+        }
+
+        self.app_state = AppState::EditMessage;
+        self.input = Some(message.text.clone());
+    }
+
+    async fn edit_message(&mut self) {
+        // get the selected message
+        let message = self
+            .messages
+            .as_ref()
+            .unwrap()
+            .get(self.chosen_message.unwrap().selected().unwrap())
+            .unwrap();
+
+        let input = self.input.as_ref().unwrap().clone();
+
+        self.telegram
+            .edit_message(message.peer_id, message.id, &input)
+            .await;
     }
 }

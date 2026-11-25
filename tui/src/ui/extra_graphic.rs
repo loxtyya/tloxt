@@ -1,11 +1,10 @@
-use opaline::Theme;
+use opaline::{Theme, names::styles};
 use ratatui::{
     style::Style,
     text::{Line, Span},
 };
 
 use app_core::chats::DialogRow;
-use opaline::names::tokens;
 use ratatui::widgets::ListItem;
 
 use crate::THEME;
@@ -13,7 +12,7 @@ use crate::THEME;
 const COLORED_TEXT_ANIM_SPEED: f64 = 1.5;
 
 // for a while it's used only for tittle text
-pub fn colored_text(animation_phase: &mut f64, text: &str) -> Line<'static> {
+pub(super) fn colored_text(animation_phase: &mut f64, text: &str) -> Line<'static> {
     let theme = Theme::default();
     let gradient = theme.get_gradient("aurora").unwrap();
 
@@ -53,13 +52,17 @@ pub fn chats_widget(dialogs: &[DialogRow]) -> Vec<ListItem<'static>> {
     let mut list_items = Vec::new();
 
     dialogs.iter().for_each(|dialog_row| {
-        list_items.push(ListItem::new(Line::from(THEME.span(
-            tokens::TEXT_PRIMARY,
-            format!(
-                "{} {:?}: {}",
-                dialog_row.name, dialog_row.status, dialog_row.last_message
-            ),
-        ))))
+        let status = match &dialog_row.status {
+            Some(status) => status.to_string(),
+            None => "".to_string(),
+        };
+
+        list_items.push(ListItem::new(Line::from(vec![
+            THEME.span(styles::WARNING_STYLE, dialog_row.name.to_string()),
+            THEME.span(styles::INFO_STYLE, format!("{}: ", status)),
+            THEME.span(styles::KEYWORD, dialog_row.last_message.clone()),
+            THEME.span(styles::DIMMED, format!(" at {}", dialog_row.last_date)),
+        ])))
     });
 
     list_items
