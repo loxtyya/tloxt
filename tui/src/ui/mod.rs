@@ -35,9 +35,10 @@ pub fn top_chunk(frame: &mut Frame, chunks: &Rc<[Rect]>, animation_phase: &mut f
 pub fn middle_chunk(frame: &mut Frame, app: &mut App, chunks: &Rc<[Rect]>) {
     match app.app_state {
         AppState::Dialogs => middle_chunk_dialogs(frame, app, chunks),
-        AppState::Messages | AppState::Input | AppState::EditMessage => {
-            middle_chunk_chat(frame, app, chunks)
-        }
+        AppState::Messages
+        | AppState::Input
+        | AppState::EditMessage
+        | AppState::WatchingMessage => middle_chunk_chat(frame, app, chunks),
     }
 }
 
@@ -60,6 +61,10 @@ pub fn bottom_chunk(frame: &mut Frame, app: &App, chunks: &Rc<[Rect]>) {
         AppState::Input | AppState::EditMessage => {
             appstate = "Message writing";
             hotkeys = "<Esc> to exit <BackSpace> to delete char";
+        }
+        AppState::WatchingMessage => {
+            appstate = "Watching message";
+            hotkeys = "<Q or Esc> to exit <D> to delete <W> to download message";
         }
     }
 

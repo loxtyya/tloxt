@@ -24,7 +24,6 @@ impl App {
         // async way of getting terminal events
         let mut terminal_events = EventStream::new();
         // tick like fps, just update the screen
-        let mut tick = interval(Duration::from_millis(10));
 
         // animation phase for tittle text, probably there will be more animation in future
         let mut animation_phase: f64 = 0.0;
@@ -32,17 +31,15 @@ impl App {
         // Канал для результатов фоновых задач (например, загрузка данных)
         let (update_tx, mut update_rx) = mpsc::channel::<UpdateHandle>(100);
 
+        terminal.draw(|frame| self.draw(frame, &mut animation_phase))?;
         while !self.should_quit {
             tokio::select! {
                 // user input
                 Some(Ok(event)) = terminal_events.next() => {
                     self.handle_event(&event).await;
-                }
-
-                // tick every 50 milisec to update screen
-                _ = tick.tick() => {
                     terminal.draw(|frame| self.draw(frame, &mut animation_phase))?;
                 }
+
 
                 // updates from telegram
                 update = self.telegram.updates.next() => {
@@ -75,6 +72,7 @@ impl App {
                         },
                         _ => (),
                     }
+                    terminal.draw(|frame| self.draw(frame, &mut animation_phase))?;
                 }
             }
         }
@@ -107,6 +105,12 @@ impl App {
                     KeyCode::Char('j') => self.chosen_message.as_mut().unwrap().select_next(),
                     KeyCode::Char('k') => self.chosen_message.as_mut().unwrap().select_previous(),
                     KeyCode::Char('e') => self.editing_message(),
+                    KeyCode::Char('w') => self.app_state = AppState::WatchingMessage,
+                    KeyCode::Pause => {
+                        if self.is_voice_message() {
+                            self.audio_mode_next().await;
+                        }
+                    }
                     _ => (),
                 },
                 AppState::Input => match key.code {
@@ -121,6 +125,12 @@ impl App {
                     KeyCode::Char(value) => self.type_input(value),
                     KeyCode::Backspace => self.delete_input(),
                     KeyCode::Enter => self.edit_message().await,
+                    _ => (),
+                },
+                AppState::WatchingMessage => match key.code {
+                    KeyCode::Esc | KeyCode::Char('q') => self.app_state = AppState::Messages,
+                    KeyCode::Char('w') => self.download_message().await,
+                    KeyCode::Char('d') => self.delete_message().await,
                     _ => (),
                 },
             }
@@ -256,14 +266,17 @@ impl App {
         self.chats = chats;
     }
 
-    fn editing_message(&mut self) {
+    fn get_message(&self) -> &MessageRow {
         // get the selected message
-        let message = self
-            .messages
+        self.messages
             .as_ref()
             .unwrap()
             .get(self.chosen_message.unwrap().selected().unwrap())
-            .unwrap();
+            .unwrap()
+    }
+
+    fn editing_message(&mut self) {
+        let message = self.get_message();
 
         // if there's no text for this message
         if message.text == "Message type not supported yet" {
@@ -275,23 +288,33 @@ impl App {
             return;
         }
 
-        self.app_state = AppState::EditMessage;
         self.input = Some(message.text.clone());
+        self.app_state = AppState::EditMessage;
     }
 
     async fn edit_message(&mut self) {
-        // get the selected message
-        let message = self
-            .messages
-            .as_ref()
-            .unwrap()
-            .get(self.chosen_message.unwrap().selected().unwrap())
-            .unwrap();
+        let message = self.get_message();
 
         let input = self.input.as_ref().unwrap().clone();
 
         self.telegram
             .edit_message(message.peer_id, message.id, &input)
             .await;
+    }
+
+    fn is_voice_message(&self) -> bool {
+        let message = self.get_message();
+        message.voice_message
+    }
+
+    async fn download_message(&self) {
+        let message = self.get_message();
+        self.telegram.dowload_message_media(message).await;
+    }
+
+    async fn delete_message(&mut self) {
+        let message = self.get_message();
+        self.telegram.delete_message(message).await;
+        self.open_chat().await;
     }
 }

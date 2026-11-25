@@ -1,3 +1,7 @@
 [workspace]
 resolver = "2"
 members = ["tui", "app_core"]
+
+[profile.profiling]
+inherits = "release"
+debug = true

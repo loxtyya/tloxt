@@ -1,12 +1,10 @@
 pub mod auth;
 pub mod chats;
 pub mod config;
-pub mod error;
 pub mod update;
-pub mod user_actions;
 
+pub use chats::send_message;
 pub use update::handle_update;
-pub use user_actions::message::send_message;
 
 type AppResult<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 

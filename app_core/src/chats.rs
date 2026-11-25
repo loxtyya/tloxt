@@ -1,4 +1,4 @@
-use std::fmt::{Display, write};
+use std::fmt::Display;
 
 use grammers_client::{
     Client, InvocationError,
@@ -9,6 +9,12 @@ use grammers_client::{
 use grammers_session::types::PeerRef;
 
 use crate::{AppResult, Telegram};
+
+pub async fn send_message(client: &Client, peer: PeerRef, message: &str) -> AppResult<()> {
+    client.send_message(peer, message).await?;
+
+    Ok(())
+}
 
 #[derive(Debug)]
 pub struct Presence {
@@ -71,15 +77,15 @@ pub struct MessageRow {
     pub edited: bool,
     pub listened: bool,
     pub outgoing: bool,
+    pub voice_message: bool,
 
     // if it's an image user may wish to download it
     pub file_name: Option<String>,
 
-    // // for audio messages and video
-    // pub duration: i32,
-    //
-    // // as I understand it's audio message
-    // pub wave_form: Vec<u8>,
+    // for audio messages and video
+    pub duration: f64,
+    pub buf: Vec<u8>,
+
     pub reply_to_id: Option<i32>,
 
     pub post: bool,
@@ -98,8 +104,21 @@ impl MessageRow {
         let id = message.id();
         let peer_id = message.peer_ref().await?.unwrap();
 
+        let voice_message = is_voice_message(&message);
+
+        let mut buf = Vec::new();
+        let duration = if voice_message && let Some(telegram) = telegram {
+            telegram.dowload_voice_message(&message, &mut buf).await
+        } else {
+            // if it isn't voice message => don't dowload it
+            0.0
+        };
+
         let mut text = message.text().to_string();
-        if text.is_empty() {
+        // if duration != 0.0 then it has some audio message
+        if text.is_empty() && duration != 0.0 {
+            text = format!("Voice Message {}", duration);
+        } else if text.is_empty() {
             text = String::from("Message type not supported yet")
         }
         let date = message.date().to_string();
@@ -109,21 +128,15 @@ impl MessageRow {
         let listened = message.media_unread();
         let outgoing = message.outgoing();
 
-        // download media to the path set by telegram struct or do nothing if no telegram struct
-        let file_name = match telegram {
-            Some(telegram) => match message.media() {
-                Some(_) => {
-                    let mut dowload_path = telegram.download_path().await;
-                    if message.download_media(&dowload_path).await.is_err() {
-                        dowload_path.clear();
-                    }
-                    Some(dowload_path)
-                }
-                None => None,
-            },
-            None => None,
+        let file_name = if let Some(telegram) = telegram {
+            if telegram.is_media_downloaded(&message) {
+                telegram.get_media_path(&message)
+            } else {
+                None
+            }
+        } else {
+            None
         };
-        // let file_name = None;
 
         let reply_to_id = message.reply_to_message_id();
 
@@ -152,7 +165,10 @@ impl MessageRow {
             edited,
             listened,
             outgoing,
+            voice_message,
             file_name,
+            duration,
+            buf,
             reply_to_id,
             post,
             comments,
@@ -161,6 +177,7 @@ impl MessageRow {
 }
 
 impl Telegram {
+    /// Get dialogs from telegram server
     pub async fn get_dialogs(client: &Client) -> AppResult<Vec<DialogRow>> {
         // iterating over all chats of client
         let mut dialogs = client.iter_dialogs();
@@ -261,23 +278,89 @@ impl Telegram {
     }
 
     pub async fn edit_message(&mut self, peer: PeerRef, message_id: i32, input: &str) {
-        match self.client.edit_message(peer, message_id, input).await {
-            Ok(_) => {}
-            Err(InvocationError::Rpc(err)) if err.name == "MESSAGE_NOT_MODIFIED" => {
-                // Сообщение уже имеет текст "test", ничего делать не нужно
+        self.client.edit_message(peer, message_id, input).await;
+    }
+
+    pub async fn dowload_message_media(&self, message: &MessageRow) {
+        let message = match self.get_message(message).await {
+            Some(message) => message,
+            None => return,
+        };
+        match message.media() {
+            Some(grammers_client::media::Media::Document(_)) => {
+                if is_voice_message(&message) {
+                    message
+                        .download_media(self.get_audio_path(message.id()))
+                        .await
+                        .unwrap();
+                }
             }
-            Err(e) => {
-                eprintln!("Ошибка при редактировании сообщения: {e}");
+            Some(grammers_client::media::Media::Photo(_)) => {
+                message
+                    .download_media(self.get_photo_path(message.id()))
+                    .await
+                    .unwrap();
             }
+            _ => (),
         }
     }
 
-    async fn download_path(&self) -> String {
-        //TODO: random download_path
+    pub async fn delete_message(&self, message: &MessageRow) {
+        let message = match self.get_message(message).await {
+            Some(message) => message,
+            None => return,
+        };
+
+        message.delete().await.unwrap();
+    }
+
+    async fn get_message(&self, message: &MessageRow) -> Option<Message> {
+        let message = self
+            .client
+            .get_messages_by_id(message.peer_id, &[message.id])
+            .await;
+        if let Ok(message) = message
+            && let Some(Some(message)) = message.get(0)
+        {
+            return Some(message.to_owned());
+        }
+        None
+    }
+
+    /// Gets message and buffers where voice message will be written
+    /// Returns duration of voice message
+    async fn dowload_voice_message(&self, message: &Message, buf: &mut Vec<u8>) -> f64 {
+        if let Some(grammers_client::media::Media::Document(doc)) = message.media() {
+            let mut download = self.client.iter_download(&doc);
+
+            while let Some(chunk) = download.next().await.unwrap() {
+                buf.extend_from_slice(&chunk);
+            }
+            return doc.duration().unwrap();
+        }
+        0.0
+    }
+
+    fn get_audio_path(&self, id: i32) -> String {
         let mut download_path = self.config.media_download_path.clone();
-        download_path.push_str("test/");
+        download_path.push_str(format!("audio_message_{}.ogg", id).as_str());
 
         download_path
+    }
+
+    fn get_photo_path(&self, id: i32) -> String {
+        let mut download_path = self.config.media_download_path.clone();
+        download_path.push_str(format!("photo_{}.jpg", id).as_str());
+        download_path
+    }
+
+    // TODO:
+    fn is_media_downloaded(&self, message: &Message) -> bool {
+        false
+    }
+
+    fn get_media_path(&self, message: &Message) -> Option<String> {
+        None
     }
 }
 
@@ -292,5 +375,22 @@ impl Display for Presence {
             "hidden" => write!(f, " hidden "),
             _ => write!(f, ""),
         }
+    }
+}
+
+/// Checks if the message's media is voice message
+fn is_voice_message(message: &Message) -> bool {
+    if let Some(grammers_client::media::Media::Document(doc)) = message.media() {
+        match &doc.raw.document {
+            Some(tl::enums::Document::Document(d)) => d.attributes.iter().any(|attr| {
+                matches!(
+                    attr,
+                    tl::enums::DocumentAttribute::Audio(audio) if audio.voice
+                )
+            }),
+            _ => false,
+        }
+    } else {
+        false
     }
 }

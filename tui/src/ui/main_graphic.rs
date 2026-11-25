@@ -1,16 +1,18 @@
 use std::rc::Rc;
 
-use opaline::names::styles;
+use app_core::chats::MessageRow;
+use opaline::names::styles::{self, FOCUSED_BORDER, UNFOCUSED_BORDER};
 use ratatui::{
     Frame,
     layout::{Constraint, Layout, Rect},
     text::Line,
-    widgets::{Block, List, ListItem, Paragraph},
+    widgets::{Block, Clear, List, ListItem, Paragraph},
 };
 
 use crate::{
     THEME,
     app::{App, AppState},
+    ui::extra_graphic::centered_rect,
 };
 
 pub(super) fn middle_chunk_chat(frame: &mut Frame, app: &mut App, chunks: &Rc<[Rect]>) {
@@ -96,6 +98,18 @@ pub(super) fn middle_chunk_chat(frame: &mut Frame, app: &mut App, chunks: &Rc<[R
             frame.render_stateful_widget(list, chunks_chat[1], &mut app.chosen_message.unwrap());
         }
     }
+
+    if matches!(app.app_state, AppState::WatchingMessage) {
+        // get the selected message
+        let message = app
+            .messages
+            .as_ref()
+            .unwrap()
+            .get(app.chosen_message.unwrap().selected().unwrap())
+            .unwrap();
+
+        watch_task_block(frame, message);
+    }
 }
 
 pub(super) fn middle_chunk_dialogs(frame: &mut Frame, app: &mut App, chunks: &Rc<[Rect]>) {
@@ -105,4 +119,40 @@ pub(super) fn middle_chunk_dialogs(frame: &mut Frame, app: &mut App, chunks: &Rc
         .highlight_style(THEME.style("selected"))
         .block(Block::bordered().style(THEME.style(styles::FOCUSED_BORDER)));
     frame.render_stateful_widget(list, chunks[1], &mut app.chosen_chat);
+}
+
+pub(super) fn watch_task_block(frame: &mut Frame, message: &MessageRow) {
+    let popup_block = Block::bordered()
+        .title("Wathicng message")
+        .style(THEME.style(styles::FOCUSED_BORDER));
+
+    let area = centered_rect(60, 25, frame.area());
+    frame.render_widget(Clear, area);
+    frame.render_widget(popup_block, area);
+
+    let chunks = Layout::vertical([
+        Constraint::Percentage(30),
+        Constraint::Percentage(50),
+        Constraint::Percentage(20),
+    ])
+    .split(area);
+
+    let tittle_text = Paragraph::new(Line::from(vec![
+        THEME.span(styles::ERROR_STYLE, &message.sender_name),
+        THEME.span(styles::INFO_STYLE, &message.date),
+    ]))
+    .centered()
+    .block(Block::bordered().style(THEME.style(UNFOCUSED_BORDER)));
+
+    println!("{}", message.text);
+    let text = Paragraph::new(THEME.line(styles::KEYWORD, &message.text))
+        .block(Block::bordered().style(THEME.style(FOCUSED_BORDER)));
+
+    let suggestion =
+        Paragraph::new(THEME.line(styles::WARNING_STYLE, "<D> to delete <W> to download"))
+            .centered();
+
+    frame.render_widget(tittle_text, chunks[0]);
+    frame.render_widget(text, chunks[1]);
+    frame.render_widget(suggestion, chunks[2]);
 }

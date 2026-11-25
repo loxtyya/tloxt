@@ -1,5 +1,6 @@
 #![allow(dead_code)]
 
+mod audio_player;
 mod render;
 mod run_app;
 
@@ -19,6 +20,8 @@ pub enum AppState {
     Input,
     // when editing the existring message
     EditMessage,
+    // when watching the message, to focus it or to have ability to download it's media
+    WatchingMessage,
 }
 
 pub struct App {
