@@ -326,6 +326,30 @@ impl Telegram {
         message.delete().await.unwrap();
     }
 
+    pub async fn search_message(&self, target: &str, peer: PeerRef) -> AppResult<Vec<MessageRow>> {
+        let mut messages = self.client.search_messages(peer).query(target);
+
+        let mut message_vec = vec![];
+
+        while let Some(message) = messages.next().await? {
+            message_vec.push(MessageRow::new(Some(self), message).await.unwrap());
+        }
+
+        Ok(message_vec)
+    }
+
+    pub async fn global_serch_messages(&self, target: &str) -> AppResult<Vec<MessageRow>> {
+        let mut messages = self.client.search_all_messages().query(target);
+
+        let mut message_vec = vec![];
+
+        while let Some(message) = messages.next().await? {
+            message_vec.push(MessageRow::new(Some(self), message).await.unwrap());
+        }
+
+        Ok(message_vec)
+    }
+
     async fn get_message(&self, message: &MessageRow) -> Option<Message> {
         let message = self
             .client

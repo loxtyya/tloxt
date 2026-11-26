@@ -13,7 +13,6 @@ use ratatui::widgets::{ListItem, ListState};
 use crate::app::audio_player::AudioPlayer;
 use crate::ui::chats_widget;
 
-// for a while only 2 state, in future there are be more of them
 pub enum AppState {
     // when user it watching only dialogs
     Dialogs,
@@ -25,6 +24,12 @@ pub enum AppState {
     EditMessage,
     // when watching the message, to focus it or to have ability to download it's media
     WatchingMessage,
+    // when searching for a message globally
+    SearchMessageGlobal,
+    SearchResultGlobal,
+    // when searching for a message locally
+    SearchMessageLocal,
+    SearchResultLocal,
 }
 
 pub struct App {

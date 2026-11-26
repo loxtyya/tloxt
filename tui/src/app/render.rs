@@ -9,7 +9,7 @@ use crate::{
 };
 
 impl App {
-    pub fn draw(&mut self, frame: &mut Frame, animation_phase: &mut f64) {
+    pub fn draw(&mut self, frame: &mut Frame) {
         let chunks = Layout::vertical([
             // top chunk - name
             Constraint::Percentage(7),
@@ -19,7 +19,7 @@ impl App {
             Constraint::Percentage(10),
         ])
         .split(frame.area());
-        top_chunk(frame, &chunks, animation_phase);
+        top_chunk(frame, &chunks);
         bottom_chunk(frame, self, &chunks);
         middle_chunk(frame, self, &chunks);
     }

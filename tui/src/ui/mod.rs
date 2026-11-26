@@ -15,17 +15,14 @@ use ratatui::{
 use crate::{
     THEME,
     app::{App, AppState},
-    ui::{
-        extra_graphic::colored_text,
-        main_graphic::{middle_chunk_chat, middle_chunk_dialogs},
-    },
+    ui::main_graphic::{middle_chunk_chat, middle_chunk_dialogs, middle_chunk_search},
 };
 
 /// Top chunk is "tloxt" - app name
-pub fn top_chunk(frame: &mut Frame, chunks: &Rc<[Rect]>, animation_phase: &mut f64) {
+pub fn top_chunk(frame: &mut Frame, chunks: &Rc<[Rect]>) {
     let block = Block::bordered().style(THEME.style(styles::UNFOCUSED_BORDER));
 
-    let app_name = Paragraph::new(colored_text(animation_phase, "TLOXT"))
+    let app_name = Paragraph::new(THEME.line(styles::INFO_STYLE, "TLOXT"))
         .centered()
         .block(block);
 
@@ -38,7 +35,12 @@ pub fn middle_chunk(frame: &mut Frame, app: &mut App, chunks: &Rc<[Rect]>) {
         AppState::Messages
         | AppState::Input
         | AppState::EditMessage
-        | AppState::WatchingMessage => middle_chunk_chat(frame, app, chunks),
+        | AppState::WatchingMessage
+        | AppState::SearchResultLocal
+        | AppState::SearchResultGlobal => middle_chunk_chat(frame, app, chunks),
+        AppState::SearchMessageLocal | AppState::SearchMessageGlobal => {
+            middle_chunk_search(frame, app, chunks)
+        }
     }
 }
 
@@ -62,7 +64,12 @@ pub fn bottom_chunk(frame: &mut Frame, app: &App, chunks: &Rc<[Rect]>) {
             appstate = "Message writing";
             hotkeys = "<Esc> to exit <BackSpace> to delete char";
         }
-        AppState::WatchingMessage => {
+        // TODO:
+        AppState::WatchingMessage
+        | AppState::SearchMessageGlobal
+        | AppState::SearchResultLocal
+        | AppState::SearchResultGlobal
+        | AppState::SearchMessageLocal => {
             appstate = "Watching message";
             hotkeys = "<Q or Esc> to exit <D> to delete <W> to download message";
         }

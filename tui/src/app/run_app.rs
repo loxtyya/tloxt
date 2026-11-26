@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use app_core::{Telegram, chats::MessageRow, handle_update, send_message, update::UpdateHandle};
+use app_core::{chats::MessageRow, handle_update, send_message, update::UpdateHandle};
 use crossterm::event::{Event, EventStream, KeyCode};
 use futures::StreamExt;
 use notify_rust::Notification;
@@ -25,20 +25,17 @@ impl App {
         let mut terminal_events = EventStream::new();
         // tick like fps, just update the screen
 
-        // animation phase for tittle text, probably there will be more animation in future
-        let mut animation_phase: f64 = 0.0;
-
         // Канал для результатов фоновых задач (например, загрузка данных)
         let (update_tx, mut update_rx) = mpsc::channel::<UpdateHandle>(100);
 
-        terminal.draw(|frame| self.draw(frame, &mut animation_phase))?;
+        terminal.draw(|frame| self.draw(frame))?;
         let audio_finished = Arc::clone(&self.audio_player.lock().unwrap().finished);
         while !self.should_quit {
             tokio::select! {
                 // user input
                 Some(Ok(event)) = terminal_events.next() => {
                     self.handle_event(&event).await;
-                    terminal.draw(|frame| self.draw(frame, &mut animation_phase))?;
+                    terminal.draw(|frame| self.draw(frame))?;
                 }
 
 
@@ -73,7 +70,7 @@ impl App {
                         },
                         _ => (),
                     }
-                    terminal.draw(|frame| self.draw(frame, &mut animation_phase))?;
+                    terminal.draw(|frame| self.draw(frame))?;
                 }
 
                 // audio ends
@@ -90,14 +87,22 @@ impl App {
         if let Event::Key(key) = event {
             match self.app_state {
                 AppState::Dialogs => match key.code {
+                    // exit app
                     KeyCode::Char('q') | KeyCode::Esc => self.should_quit = true,
+                    // move down => select next dialog
                     KeyCode::Char('j') => self.chosen_chat.select_next(),
+                    // move up => select previous dialog
                     KeyCode::Char('k') => self.chosen_chat.select_previous(),
+                    // open currently chosen dialog
                     KeyCode::Char('o') => self.open_chat().await,
+                    // open menu of global searching
+                    KeyCode::Char('s') => self.app_state = AppState::SearchMessageGlobal,
                     _ => (),
                 },
                 AppState::Messages => match key.code {
+                    // exit opened dialog and returns to the dialogs menu
                     KeyCode::Char('q') | KeyCode::Esc => self.close_chat(),
+                    // go to writing mode
                     KeyCode::Char('r') => match self
                         .telegram
                         .dialogs
@@ -108,20 +113,30 @@ impl App {
                         true => (),
                         false => self.app_state = AppState::Input,
                     },
+                    // move down => next message (!messages are going from top to bottom)
                     KeyCode::Char('j') => self.next_message().await,
+                    // move up => previous message
                     KeyCode::Char('k') => self.chosen_message.as_mut().unwrap().select_previous(),
+                    // edit message that is chosen now
                     KeyCode::Char('e') => self.editing_message(),
+                    // watch message that is chosen now
                     KeyCode::Char('w') => self.app_state = AppState::WatchingMessage,
+                    // play current message, but only if it's voice message
                     KeyCode::Char('p') => {
                         if self.is_voice_message() {
                             self.audio_mode_next().await;
                         }
                     }
+                    // play current message if it's voice message in priority, stopping all other playing
                     KeyCode::Char('P') => {
                         if self.is_voice_message() {
                             self.audio_on_forced().await;
                         }
                     }
+                    // open searching window to find message in current chat
+                    KeyCode::Char('s') => self.app_state = AppState::SearchMessageLocal,
+                    // delete currently chosen message
+                    KeyCode::Char('d') => self.delete_message().await,
                     _ => (),
                 },
                 AppState::Input => match key.code {
@@ -140,8 +155,46 @@ impl App {
                 },
                 AppState::WatchingMessage => match key.code {
                     KeyCode::Esc | KeyCode::Char('q') => self.app_state = AppState::Messages,
+                    // download media of currently watching message
                     KeyCode::Char('w') => self.download_message().await,
+                    // delete currenty watching message
                     KeyCode::Char('d') => self.delete_message().await,
+                    _ => (),
+                },
+                AppState::SearchMessageGlobal => match key.code {
+                    KeyCode::Esc => {
+                        if let Some(input) = self.input.as_mut() {
+                            input.clear();
+                        }
+                        self.app_state = AppState::Dialogs;
+                    }
+                    KeyCode::Enter => self.global_search().await,
+                    KeyCode::Char(value) => self.type_input(value),
+                    KeyCode::Backspace => self.delete_input(),
+                    _ => (),
+                },
+                AppState::SearchMessageLocal => match key.code {
+                    KeyCode::Esc => {
+                        if let Some(input) = self.input.as_mut() {
+                            input.clear();
+                        }
+                        self.app_state = AppState::Dialogs;
+                    }
+                    KeyCode::Enter => self.local_search().await,
+                    KeyCode::Char(value) => self.type_input(value),
+                    KeyCode::Backspace => self.delete_input(),
+                    _ => (),
+                },
+                AppState::SearchResultGlobal => match key.code {
+                    KeyCode::Esc | KeyCode::Char('q') => self.close_chat(),
+                    KeyCode::Char('j') => self.chosen_message.as_mut().unwrap().select_next(),
+                    KeyCode::Char('k') => self.chosen_message.as_mut().unwrap().select_previous(),
+                    _ => (),
+                },
+                AppState::SearchResultLocal => match key.code {
+                    KeyCode::Esc | KeyCode::Char('q') => self.open_chat().await,
+                    KeyCode::Char('j') => self.chosen_message.as_mut().unwrap().select_next(),
+                    KeyCode::Char('k') => self.chosen_message.as_mut().unwrap().select_previous(),
                     _ => (),
                 },
             }
@@ -175,6 +228,7 @@ impl App {
         self.app_state = AppState::Dialogs;
         // clear messages of the dialog
         self.messages = None;
+        self.chosen_message = None;
     }
 
     /// Receive char of user's input and put it in input variable in App
@@ -189,7 +243,7 @@ impl App {
     /// Also returns to message watching in that case
     fn delete_input(&mut self) {
         match &self.app_state {
-            AppState::Input => {
+            AppState::Input | AppState::SearchMessageLocal => {
                 if let Some(input) = &mut self.input {
                     input.pop();
                     if input.is_empty() {
@@ -200,6 +254,15 @@ impl App {
             }
             AppState::EditMessage => {
                 self.input.as_mut().unwrap().pop();
+            }
+            AppState::SearchMessageGlobal => {
+                if let Some(input) = &mut self.input {
+                    input.pop();
+                    if input.is_empty() {
+                        self.input = None;
+                        self.app_state = AppState::Dialogs
+                    }
+                }
             }
             _ => (),
         }
@@ -362,6 +425,42 @@ impl App {
                 .extend(self.telegram.get_chat_next(peer, message_id).await.unwrap());
         } else {
             self.chosen_message.as_mut().unwrap().select_next();
+        }
+    }
+
+    async fn global_search(&mut self) {
+        match self.input.as_ref() {
+            Some(input) => {
+                let result = self.telegram.global_serch_messages(input).await.unwrap();
+                self.messages = Some(result);
+                self.app_state = AppState::SearchResultGlobal;
+                let mut chosen_message = ListState::default();
+                chosen_message.select(Some(0));
+                self.chosen_message = Some(chosen_message);
+            }
+            None => self.close_chat(),
+        }
+    }
+
+    async fn local_search(&mut self) {
+        // get PeerRef from chosen DialogRow to connect to chat
+        let peer = self
+            .telegram
+            .dialogs
+            .get(self.chosen_chat.selected().unwrap())
+            .unwrap()
+            .id;
+
+        match self.input.as_ref() {
+            Some(input) => {
+                let result = self.telegram.search_message(input, peer).await.unwrap();
+                self.messages = Some(result);
+                self.app_state = AppState::SearchResultLocal;
+                let mut chosen_message = ListState::default();
+                chosen_message.select(Some(0));
+                self.chosen_message = Some(chosen_message);
+            }
+            None => self.open_chat().await,
         }
     }
 }

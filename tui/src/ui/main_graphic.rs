@@ -156,3 +156,29 @@ pub(super) fn watch_task_block(frame: &mut Frame, message: &MessageRow) {
     frame.render_widget(text, chunks[1]);
     frame.render_widget(suggestion, chunks[2]);
 }
+
+pub(super) fn middle_chunk_search(frame: &mut Frame<'_>, app: &mut App, chunks: &[Rect]) {
+    let popup_block = Block::bordered()
+        .title("Wathicng message")
+        .style(THEME.style(styles::FOCUSED_BORDER));
+
+    let area = centered_rect(60, 25, frame.area());
+    frame.render_widget(Clear, area);
+    frame.render_widget(popup_block, area);
+
+    let chunks =
+        Layout::vertical([Constraint::Percentage(30), Constraint::Percentage(70)]).split(area);
+
+    let tittle_text = Paragraph::new(THEME.line(styles::INFO_STYLE, "Searching"))
+        .block(Block::bordered().style(THEME.style(UNFOCUSED_BORDER)));
+
+    let text = match app.input.as_ref() {
+        Some(input) => input.as_str(),
+        None => "",
+    };
+    let text = Paragraph::new(THEME.line(styles::KEYWORD, text))
+        .block(Block::bordered().style(THEME.style(FOCUSED_BORDER)));
+
+    frame.render_widget(tittle_text, chunks[0]);
+    frame.render_widget(text, chunks[1]);
+}
