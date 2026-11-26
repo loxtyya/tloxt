@@ -1,8 +1,8 @@
 use ogg::PacketReader;
 use opus::{Channels, Decoder as OpusDecoder};
 use rodio::{buffer::SamplesBuffer, source::EmptyCallback};
-use std::num::NonZero;
-use tokio::sync::mpsc;
+use std::{num::NonZero, sync::Arc};
+use tokio::sync::{Notify, mpsc};
 
 use std::io::Cursor;
 
@@ -19,67 +19,61 @@ pub enum AudioMode {
 }
 
 pub struct AudioPlayer {
-    pub player: Option<Player>,
-    pub stream: Option<MixerDeviceSink>,
+    pub player: Player,
+    pub stream: MixerDeviceSink,
     pub audio_mode: AudioMode,
-    pub receiver: Option<mpsc::Receiver<()>>,
+    pub finished: Arc<Notify>,
 }
 
 impl AudioPlayer {
     pub fn new() -> Self {
-        Self {
-            player: None,
-            stream: None,
-            audio_mode: AudioMode::Empty,
-            receiver: None,
-        }
-    }
-
-    pub fn is_audio_playing(&self) -> bool {
-        self.player.is_some()
-    }
-
-    fn play_audio(&mut self, data: Vec<u8>) -> Result<(), Box<dyn std::error::Error>> {
         // Открываем устройство вывода
-        let mut stream = DeviceSinkBuilder::open_default_sink()?;
+        let mut stream = DeviceSinkBuilder::open_default_sink().unwrap();
         stream.log_on_drop(false);
 
         // Создаём плеер
         let player = Player::connect_new(stream.mixer());
 
+        Self {
+            player,
+            stream,
+            audio_mode: AudioMode::Empty,
+            finished: Arc::new(Notify::new()),
+        }
+    }
+
+    fn init_audio_player(&mut self) -> Result<(), Box<dyn std::error::Error>> {
+        Ok(())
+    }
+
+    fn play_audio(&mut self, data: Vec<u8>) -> Result<(), Box<dyn std::error::Error>> {
         let decoder = decode_opus_ogg_bytes(data).unwrap();
 
-        let (tx, rx) = mpsc::channel(1);
-        player.append(decoder);
+        let notify = Arc::clone(&self.finished);
+        self.player.append(decoder);
         // set sender when audio ends
-        player.append(EmptyCallback::new(Box::new(move || {
-            let _ = tx.blocking_send(());
+        self.player.append(EmptyCallback::new(Box::new(move || {
+            notify.notify_one();
         })));
 
-        self.stream = Some(stream);
-        self.player = Some(player);
         self.audio_mode = AudioMode::Playing;
-        self.receiver = Some(rx);
 
         Ok(())
     }
 
     fn pause(&mut self) {
-        if let Some(player) = &self.player {
-            player.pause();
-            self.audio_mode = AudioMode::Paused;
-        }
+        self.player.pause();
+        self.audio_mode = AudioMode::Paused;
     }
 
     fn resume(&mut self) {
-        if let Some(player) = &self.player {
-            player.play();
-            self.audio_mode = AudioMode::Playing;
-        }
+        self.player.play();
+        self.audio_mode = AudioMode::Playing;
     }
 }
 
 impl App {
+    /// Turn next audio mode for this message or current playing voice message
     pub(super) async fn audio_mode_next(&self) {
         let message = self.get_message();
 
@@ -90,6 +84,17 @@ impl App {
             AudioMode::Paused => audio_player.resume(),
             AudioMode::Empty => audio_player.play_audio(message.buf.clone()).unwrap(),
         }
+    }
+
+    /// Plays current chosen message from start even if it's already playing or if other voice
+    /// message is currently playing
+    pub(super) async fn audio_on_forced(&self) {
+        let message = self.get_message();
+
+        let mut audio_player = self.audio_player.lock().unwrap();
+        audio_player.player.stop();
+
+        audio_player.play_audio(message.buf.clone()).unwrap();
     }
 }
 

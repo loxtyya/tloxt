@@ -265,8 +265,20 @@ impl Telegram {
         }
     }
 
-    pub async fn get_chat(&self, peer: PeerRef, client: &Client) -> AppResult<Vec<MessageRow>> {
-        let mut messages = client.iter_messages(peer).limit(50);
+    pub async fn get_chat(&self, peer: PeerRef) -> AppResult<Vec<MessageRow>> {
+        let mut messages = self.client.iter_messages(peer).limit(50);
+
+        let mut message_vec = vec![];
+
+        while let Some(message) = messages.next().await? {
+            message_vec.push(MessageRow::new(Some(self), message).await.unwrap());
+        }
+
+        Ok(message_vec)
+    }
+
+    pub async fn get_chat_next(&self, peer: PeerRef, id: i32) -> AppResult<Vec<MessageRow>> {
+        let mut messages = self.client.iter_messages(peer).offset_id(id).limit(50);
 
         let mut message_vec = vec![];
 
@@ -278,7 +290,7 @@ impl Telegram {
     }
 
     pub async fn edit_message(&mut self, peer: PeerRef, message_id: i32, input: &str) {
-        self.client.edit_message(peer, message_id, input).await;
+        let _ = self.client.edit_message(peer, message_id, input).await;
     }
 
     pub async fn dowload_message_media(&self, message: &MessageRow) {

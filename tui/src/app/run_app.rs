@@ -1,4 +1,4 @@
-use std::sync::Mutex;
+use std::sync::Arc;
 
 use app_core::{Telegram, chats::MessageRow, handle_update, send_message, update::UpdateHandle};
 use crossterm::event::{Event, EventStream, KeyCode};
@@ -8,7 +8,7 @@ use ratatui::{backend::Backend, widgets::ListState};
 use tokio::sync::mpsc;
 
 use crate::{
-    app::{App, AppState, audio_player::AudioPlayer},
+    app::{App, AppState},
     ui::chats_widget,
 };
 
@@ -32,8 +32,8 @@ impl App {
         let (update_tx, mut update_rx) = mpsc::channel::<UpdateHandle>(100);
 
         terminal.draw(|frame| self.draw(frame, &mut animation_phase))?;
+        let audio_finished = Arc::clone(&self.audio_player.lock().unwrap().finished);
         while !self.should_quit {
-            let mut audio_rx = self.audio_player.lock().unwrap().receiver.take();
             tokio::select! {
                 // user input
                 Some(Ok(event)) = terminal_events.next() => {
@@ -77,9 +77,8 @@ impl App {
                 }
 
                 // audio ends
-                Some(_) = async { audio_rx.as_mut().unwrap().recv().await }, if audio_rx.is_some() => {
-                    // if audio ends => clear audip_player by creating a new one
-                    self.audio_player = Mutex::new(AudioPlayer::new());
+                _ = audio_finished.notified() => {
+                    self.audio_player.lock().unwrap().audio_mode = crate::app::audio_player::AudioMode::Empty;
                 }
             }
         }
@@ -109,13 +108,18 @@ impl App {
                         true => (),
                         false => self.app_state = AppState::Input,
                     },
-                    KeyCode::Char('j') => self.chosen_message.as_mut().unwrap().select_next(),
+                    KeyCode::Char('j') => self.next_message().await,
                     KeyCode::Char('k') => self.chosen_message.as_mut().unwrap().select_previous(),
                     KeyCode::Char('e') => self.editing_message(),
                     KeyCode::Char('w') => self.app_state = AppState::WatchingMessage,
                     KeyCode::Char('p') => {
                         if self.is_voice_message() {
                             self.audio_mode_next().await;
+                        }
+                    }
+                    KeyCode::Char('P') => {
+                        if self.is_voice_message() {
+                            self.audio_on_forced().await;
                         }
                     }
                     _ => (),
@@ -154,9 +158,7 @@ impl App {
             .unwrap()
             .id;
 
-        let messages = Telegram::get_chat(&self.telegram, peer, &self.telegram.client)
-            .await
-            .unwrap();
+        let messages = self.telegram.get_chat(peer).await.unwrap();
 
         self.app_state = AppState::Messages;
         self.messages = Some(messages);
@@ -332,5 +334,34 @@ impl App {
         let message = self.get_message();
         self.telegram.delete_message(message).await;
         self.open_chat().await;
+    }
+
+    async fn next_message(&mut self) {
+        let messages_len = self.messages.as_ref().unwrap().len();
+
+        if messages_len == self.chosen_message.unwrap().selected().unwrap() {
+            // get PeerRef from chosen DialogRow to connect to chat
+            let peer = self
+                .telegram
+                .dialogs
+                .get(self.chosen_chat.selected().unwrap())
+                .unwrap()
+                .id;
+
+            let message_id = self
+                .messages
+                .as_ref()
+                .unwrap()
+                .get(messages_len - 1)
+                .unwrap()
+                .id;
+
+            self.messages
+                .as_mut()
+                .unwrap()
+                .extend(self.telegram.get_chat_next(peer, message_id).await.unwrap());
+        } else {
+            self.chosen_message.as_mut().unwrap().select_next();
+        }
     }
 }
