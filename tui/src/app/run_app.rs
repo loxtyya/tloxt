@@ -1,11 +1,9 @@
-use std::time::Duration;
-
 use app_core::{Telegram, chats::MessageRow, handle_update, send_message, update::UpdateHandle};
 use crossterm::event::{Event, EventStream, KeyCode};
 use futures::StreamExt;
 use notify_rust::Notification;
 use ratatui::{backend::Backend, widgets::ListState};
-use tokio::{sync::mpsc, time::interval};
+use tokio::sync::mpsc;
 
 use crate::{
     app::{App, AppState},
@@ -106,7 +104,11 @@ impl App {
                     KeyCode::Char('k') => self.chosen_message.as_mut().unwrap().select_previous(),
                     KeyCode::Char('e') => self.editing_message(),
                     KeyCode::Char('w') => self.app_state = AppState::WatchingMessage,
-                    KeyCode::Pause => {
+                    KeyCode::Char('p') => {
+                        // println!("test");
+                        // let data = std::fs::read("/home/loxtyya/Downloads/audio_message_3215.ogg")
+                        //     .unwrap();
+                        // self.audio_player.lock().unwrap().play_audio(data).unwrap();
                         if self.is_voice_message() {
                             self.audio_mode_next().await;
                         }
@@ -266,12 +268,20 @@ impl App {
         self.chats = chats;
     }
 
-    fn get_message(&self) -> &MessageRow {
+    pub(super) fn get_message(&self) -> &MessageRow {
         // get the selected message
         self.messages
             .as_ref()
             .unwrap()
             .get(self.chosen_message.unwrap().selected().unwrap())
+            .unwrap()
+    }
+
+    pub(super) fn get_message_mut(&mut self) -> &mut MessageRow {
+        self.messages
+            .as_mut()
+            .unwrap()
+            .get_mut(self.chosen_message.unwrap().selected().unwrap())
             .unwrap()
     }
 

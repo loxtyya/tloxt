@@ -1,7 +1,7 @@
 use std::fmt::Display;
 
 use grammers_client::{
-    Client, InvocationError,
+    Client,
     message::Message,
     peer::Peer,
     tl::{self, enums::UserStatus},

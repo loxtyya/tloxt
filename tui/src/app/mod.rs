@@ -4,10 +4,13 @@ mod audio_player;
 mod render;
 mod run_app;
 
+use std::sync::Mutex;
+
 use app_core::chats::DialogRow;
 use app_core::{Telegram, chats::MessageRow};
 use ratatui::widgets::{ListItem, ListState};
 
+use crate::app::audio_player::AudioPlayer;
 use crate::ui::chats_widget;
 
 // for a while only 2 state, in future there are be more of them
@@ -40,6 +43,8 @@ pub struct App {
     pub chosen_message: Option<ListState>,
     // if some chat is opened and current app state is input
     pub input: Option<String>,
+
+    pub audio_player: Mutex<AudioPlayer>,
 }
 
 impl App {
@@ -57,6 +62,7 @@ impl App {
             messages_widget: None,
             chosen_message: None,
             input: None,
+            audio_player: Mutex::new(AudioPlayer::new()),
         }
     }
 
