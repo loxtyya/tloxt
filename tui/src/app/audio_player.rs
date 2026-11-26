@@ -1,7 +1,8 @@
 use ogg::PacketReader;
 use opus::{Channels, Decoder as OpusDecoder};
-use rodio::buffer::SamplesBuffer;
+use rodio::{buffer::SamplesBuffer, source::EmptyCallback};
 use std::num::NonZero;
+use tokio::sync::mpsc;
 
 use std::io::Cursor;
 
@@ -18,9 +19,10 @@ pub enum AudioMode {
 }
 
 pub struct AudioPlayer {
-    player: Option<Player>,
-    stream: Option<MixerDeviceSink>,
-    audio_mode: AudioMode,
+    pub player: Option<Player>,
+    pub stream: Option<MixerDeviceSink>,
+    pub audio_mode: AudioMode,
+    pub receiver: Option<mpsc::Receiver<()>>,
 }
 
 impl AudioPlayer {
@@ -29,23 +31,35 @@ impl AudioPlayer {
             player: None,
             stream: None,
             audio_mode: AudioMode::Empty,
+            receiver: None,
         }
     }
 
-    pub fn play_audio(&mut self, data: Vec<u8>) -> Result<(), Box<dyn std::error::Error>> {
+    pub fn is_audio_playing(&self) -> bool {
+        self.player.is_some()
+    }
+
+    fn play_audio(&mut self, data: Vec<u8>) -> Result<(), Box<dyn std::error::Error>> {
         // Открываем устройство вывода
-        let stream = DeviceSinkBuilder::open_default_sink()?;
+        let mut stream = DeviceSinkBuilder::open_default_sink()?;
+        stream.log_on_drop(false);
 
         // Создаём плеер
         let player = Player::connect_new(stream.mixer());
 
         let decoder = decode_opus_ogg_bytes(data).unwrap();
 
+        let (tx, rx) = mpsc::channel(1);
         player.append(decoder);
+        // set sender when audio ends
+        player.append(EmptyCallback::new(Box::new(move || {
+            let _ = tx.blocking_send(());
+        })));
 
         self.stream = Some(stream);
         self.player = Some(player);
         self.audio_mode = AudioMode::Playing;
+        self.receiver = Some(rx);
 
         Ok(())
     }

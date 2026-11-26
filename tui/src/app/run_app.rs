@@ -1,3 +1,5 @@
+use std::sync::Mutex;
+
 use app_core::{Telegram, chats::MessageRow, handle_update, send_message, update::UpdateHandle};
 use crossterm::event::{Event, EventStream, KeyCode};
 use futures::StreamExt;
@@ -6,7 +8,7 @@ use ratatui::{backend::Backend, widgets::ListState};
 use tokio::sync::mpsc;
 
 use crate::{
-    app::{App, AppState},
+    app::{App, AppState, audio_player::AudioPlayer},
     ui::chats_widget,
 };
 
@@ -31,6 +33,7 @@ impl App {
 
         terminal.draw(|frame| self.draw(frame, &mut animation_phase))?;
         while !self.should_quit {
+            let mut audio_rx = self.audio_player.lock().unwrap().receiver.take();
             tokio::select! {
                 // user input
                 Some(Ok(event)) = terminal_events.next() => {
@@ -72,6 +75,12 @@ impl App {
                     }
                     terminal.draw(|frame| self.draw(frame, &mut animation_phase))?;
                 }
+
+                // audio ends
+                Some(_) = async { audio_rx.as_mut().unwrap().recv().await }, if audio_rx.is_some() => {
+                    // if audio ends => clear audip_player by creating a new one
+                    self.audio_player = Mutex::new(AudioPlayer::new());
+                }
             }
         }
         Ok(())
@@ -105,10 +114,6 @@ impl App {
                     KeyCode::Char('e') => self.editing_message(),
                     KeyCode::Char('w') => self.app_state = AppState::WatchingMessage,
                     KeyCode::Char('p') => {
-                        // println!("test");
-                        // let data = std::fs::read("/home/loxtyya/Downloads/audio_message_3215.ogg")
-                        //     .unwrap();
-                        // self.audio_player.lock().unwrap().play_audio(data).unwrap();
                         if self.is_voice_message() {
                             self.audio_mode_next().await;
                         }
@@ -307,7 +312,8 @@ impl App {
 
         let input = self.input.as_ref().unwrap().clone();
 
-        self.telegram
+        let _ = self
+            .telegram
             .edit_message(message.peer_id, message.id, &input)
             .await;
     }
