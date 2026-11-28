@@ -1,4 +1,3 @@
-use grammers_client::Client;
 use grammers_client::update::Update;
 use tokio::sync::mpsc;
 
@@ -10,7 +9,7 @@ pub enum UpdateHandle {
     Other(String),
 }
 
-pub async fn handle_update(client: Client, update: Update, sender: mpsc::Sender<UpdateHandle>) {
+pub async fn handle_update(update: Update, sender: mpsc::Sender<UpdateHandle>) {
     match update {
         Update::NewMessage(message) => {
             sender.send(new_message(message).await).await.unwrap();

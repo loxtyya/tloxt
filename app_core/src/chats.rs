@@ -1,4 +1,7 @@
-use std::fmt::Display;
+use std::{
+    fmt::Display,
+    time::{SystemTime, UNIX_EPOCH},
+};
 
 use grammers_client::{
     Client,
@@ -48,6 +51,7 @@ pub struct DialogRow {
     pub last_date: String,
     pub status: Option<Presence>,
     pub pinned: bool,
+    pub muted: bool,
 
     pub unread: i32,
 
@@ -199,6 +203,20 @@ impl Telegram {
                 _ => (false, false),
             };
 
+            let now = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_secs() as i32;
+
+            let muted = match &dialog.raw {
+                tl::enums::Dialog::Dialog(dialog) => match &dialog.notify_settings {
+                    tl::enums::PeerNotifySettings::Settings(s) => {
+                        s.mute_until.map_or(false, |until| until > now)
+                    }
+                },
+                _ => false,
+            };
+
             let (last_message, last_date) = match dialog.last_message.is_some() {
                 true => (
                     dialog.last_message.clone().unwrap().text().to_owned(),
@@ -233,6 +251,7 @@ impl Telegram {
                 last_date,
                 status,
                 pinned,
+                muted,
                 unread,
                 photo_id,
                 contact,
@@ -356,7 +375,7 @@ impl Telegram {
             .get_messages_by_id(message.peer_id, &[message.id])
             .await;
         if let Ok(message) = message
-            && let Some(Some(message)) = message.get(0)
+            && let Some(Some(message)) = message.first()
         {
             return Some(message.to_owned());
         }
@@ -391,11 +410,11 @@ impl Telegram {
     }
 
     // TODO:
-    fn is_media_downloaded(&self, message: &Message) -> bool {
+    fn is_media_downloaded(&self, _message: &Message) -> bool {
         false
     }
 
-    fn get_media_path(&self, message: &Message) -> Option<String> {
+    fn get_media_path(&self, _message: &Message) -> Option<String> {
         None
     }
 }

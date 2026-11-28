@@ -1,7 +1,6 @@
-use opaline::{Theme, names::styles};
+use opaline::names::styles;
 use ratatui::{
     layout::{Constraint, Direction, Layout, Rect},
-    style::Style,
     text::{Line, Span},
 };
 
@@ -29,12 +28,19 @@ pub fn chats_widget(dialogs: &[DialogRow]) -> Vec<ListItem<'static>> {
                 false => THEME.style(styles::WARNING_STYLE),
             },
         };
+
+        let unread_style = match dialog_row.unread {
+            0 => THEME.style(styles::DIMMED),
+            _ => THEME.style(styles::ERROR_STYLE),
+        };
+
         list_items.push(ListItem::new(Line::from(vec![
             // THEME.span(styles::ERROR_STYLE, dialog_row.name.to_string()),
             Span::from(dialog_row.name.to_string()).style(name_style),
             THEME.span(styles::INFO_STYLE, format!("{}: ", status)),
             THEME.span(styles::KEYWORD, dialog_row.last_message.clone()),
             THEME.span(styles::DIMMED, format!(" at {}", dialog_row.last_date)),
+            Span::from(format!(" {}", dialog_row.unread)).style(unread_style),
         ])))
     });
 

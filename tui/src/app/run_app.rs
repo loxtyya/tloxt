@@ -42,11 +42,10 @@ impl App {
                 // updates from telegram
                 update = self.telegram.updates.next() => {
                         let update = update.unwrap();
-                        let client = self.telegram.client.clone();
 
                         // spawn tokio task for handle update with client and update to work with it
                         // and with update_tx to send us the result
-                        tokio::spawn(handle_update(client, update, update_tx.clone()));
+                        tokio::spawn(handle_update(update, update_tx.clone()));
                     }
 
                 // updates from telegram
@@ -318,6 +317,10 @@ impl App {
                 .iter_mut()
                 .find(|dialog_row| dialog_row.id == message.peer_id)
             {
+                // if dialog is muted app should't send notification
+                if dialog_row.muted {
+                    return;
+                }
                 dialog_row.unread += 1;
                 Notification::new()
                     .summary("New message")
@@ -440,6 +443,8 @@ impl App {
             }
             None => self.close_chat(),
         }
+
+        self.input.as_mut().unwrap().clear();
     }
 
     async fn local_search(&mut self) {
@@ -462,5 +467,7 @@ impl App {
             }
             None => self.open_chat().await,
         }
+
+        self.input.as_mut().unwrap().clear();
     }
 }

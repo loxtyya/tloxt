@@ -2,7 +2,7 @@ use ogg::PacketReader;
 use opus::{Channels, Decoder as OpusDecoder};
 use rodio::{buffer::SamplesBuffer, source::EmptyCallback};
 use std::{num::NonZero, sync::Arc};
-use tokio::sync::{Notify, mpsc};
+use tokio::sync::Notify;
 
 use std::io::Cursor;
 

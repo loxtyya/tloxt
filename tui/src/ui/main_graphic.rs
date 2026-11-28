@@ -157,7 +157,7 @@ pub(super) fn watch_task_block(frame: &mut Frame, message: &MessageRow) {
     frame.render_widget(suggestion, chunks[2]);
 }
 
-pub(super) fn middle_chunk_search(frame: &mut Frame<'_>, app: &mut App, chunks: &[Rect]) {
+pub(super) fn middle_chunk_search(frame: &mut Frame<'_>, app: &mut App, _chunks: &[Rect]) {
     let popup_block = Block::bordered()
         .title("Wathicng message")
         .style(THEME.style(styles::FOCUSED_BORDER));
