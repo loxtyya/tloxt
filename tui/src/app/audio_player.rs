@@ -1,8 +1,8 @@
+use app_core::chats::MessageRow;
 use ogg::PacketReader;
 use opus::{Channels, Decoder as OpusDecoder};
-use rodio::{buffer::SamplesBuffer, source::EmptyCallback};
-use std::{num::NonZero, sync::Arc};
-use tokio::sync::Notify;
+use rodio::{Source, buffer::SamplesBuffer};
+use std::{num::NonZero, time::Duration};
 
 use std::io::Cursor;
 
@@ -22,7 +22,8 @@ pub struct AudioPlayer {
     pub player: Player,
     pub stream: MixerDeviceSink,
     pub audio_mode: AudioMode,
-    pub finished: Arc<Notify>,
+    duration: Duration,
+    matches_message: Option<Box<dyn Fn(&MessageRow) -> bool + Send + Sync>>,
 }
 
 impl AudioPlayer {
@@ -38,27 +39,53 @@ impl AudioPlayer {
             player,
             stream,
             audio_mode: AudioMode::Empty,
-            finished: Arc::new(Notify::new()),
+            duration: Duration::ZERO,
+            matches_message: None,
         }
     }
 
-    fn init_audio_player(&mut self) -> Result<(), Box<dyn std::error::Error>> {
+    fn play_audio(&mut self, message: &MessageRow) -> Result<(), Box<dyn std::error::Error>> {
+        let source = decode_opus_ogg_bytes(message.buf.clone())?;
+        self.duration = source.total_duration().unwrap_or_default();
+
+        self.player.stop();
+        self.player = Player::connect_new(self.stream.mixer());
+        self.player.append(source);
+        self.audio_mode = AudioMode::Playing;
+
+        let (peer, id) = (message.peer_id, message.id);
+        self.matches_message = Some(Box::new(move |row| row.peer_id == peer && row.id == id));
         Ok(())
     }
 
-    fn play_audio(&mut self, data: Vec<u8>) -> Result<(), Box<dyn std::error::Error>> {
-        let decoder = decode_opus_ogg_bytes(data).unwrap();
+    pub(super) fn refresh(&mut self) {
+        if self.player.empty() {
+            self.audio_mode = AudioMode::Empty;
+            self.matches_message = None;
+        }
+    }
 
-        let notify = Arc::clone(&self.finished);
-        self.player.append(decoder);
-        // set sender when audio ends
-        self.player.append(EmptyCallback::new(Box::new(move || {
-            notify.notify_one();
-        })));
-
-        self.audio_mode = AudioMode::Playing;
-
-        Ok(())
+    pub(crate) fn progress(&self) -> Option<(&dyn Fn(&MessageRow) -> bool, String)> {
+        let matches_message = self.matches_message.as_deref()?;
+        let symbol = match self.audio_mode {
+            AudioMode::Playing => "▶",
+            AudioMode::Paused => "Ⅱ",
+            AudioMode::Empty => return None,
+        };
+        let position = self.player.get_pos().min(self.duration);
+        let filled = (10.0 * position.as_secs_f64() / self.duration.as_secs_f64()) as usize;
+        let position = position.as_secs();
+        let duration = self.duration.as_secs();
+        let label = format!(
+            "{symbol} {:02}:{:02}/{:02}:{:02} {}{}",
+            position / 60,
+            position % 60,
+            duration / 60,
+            duration % 60,
+            "━".repeat(filled),
+            "─".repeat(10 - filled),
+        );
+        Some((matches_message, label))
     }
 
     fn pause(&mut self) {
@@ -79,10 +106,13 @@ impl App {
 
         let mut audio_player = self.audio_player.lock().unwrap();
 
+        audio_player.refresh();
         match audio_player.audio_mode {
             AudioMode::Playing => audio_player.pause(),
             AudioMode::Paused => audio_player.resume(),
-            AudioMode::Empty => audio_player.play_audio(message.buf.clone()).unwrap(),
+            AudioMode::Empty => {
+                let _ = audio_player.play_audio(message);
+            }
         }
     }
 
@@ -92,9 +122,7 @@ impl App {
         let message = self.get_message();
 
         let mut audio_player = self.audio_player.lock().unwrap();
-        audio_player.player.stop();
-
-        audio_player.play_audio(message.buf.clone()).unwrap();
+        let _ = audio_player.play_audio(message);
     }
 }
 

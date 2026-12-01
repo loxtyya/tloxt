@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::time::Duration;
 
 use app_core::{chats::MessageRow, handle_update, send_message, update::UpdateHandle};
 use crossterm::event::{Event, EventStream, KeyCode};
@@ -8,7 +8,7 @@ use ratatui::{backend::Backend, widgets::ListState};
 use tokio::sync::mpsc;
 
 use crate::{
-    app::{App, AppState},
+    app::{App, AppState, audio_player::AudioMode},
     ui::chats_widget,
 };
 
@@ -23,14 +23,15 @@ impl App {
     {
         // async way of getting terminal events
         let mut terminal_events = EventStream::new();
-        // tick like fps, just update the screen
+        let mut playback_tick = tokio::time::interval(Duration::from_millis(200));
+        playback_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
 
         // Канал для результатов фоновых задач (например, загрузка данных)
         let (update_tx, mut update_rx) = mpsc::channel::<UpdateHandle>(100);
 
         terminal.draw(|frame| self.draw(frame))?;
-        let audio_finished = Arc::clone(&self.audio_player.lock().unwrap().finished);
         while !self.should_quit {
+            let playing = self.audio_player.lock().unwrap().audio_mode == AudioMode::Playing;
             tokio::select! {
                 // user input
                 Some(Ok(event)) = terminal_events.next() => {
@@ -72,9 +73,9 @@ impl App {
                     terminal.draw(|frame| self.draw(frame))?;
                 }
 
-                // audio ends
-                _ = audio_finished.notified() => {
-                    self.audio_player.lock().unwrap().audio_mode = crate::app::audio_player::AudioMode::Empty;
+                _ = playback_tick.tick(), if playing => {
+                    self.audio_player.lock().unwrap().refresh();
+                    terminal.draw(|frame| self.draw(frame))?;
                 }
             }
         }

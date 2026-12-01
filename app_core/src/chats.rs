@@ -122,9 +122,13 @@ impl MessageRow {
         // if duration != 0.0 then it has some audio message
         if text.is_empty() && duration != 0.0 {
             text = format!("Voice Message {}", duration);
-        } else if text.is_empty() {
-            text = String::from("Message type not supported yet")
+        } else if let Some(telegram) = telegram {
+            text.insert_str(0, telegram.get_media_type(&message).as_str());
         }
+        if text.is_empty() {
+            text = "Message type not supported yet".to_string();
+        }
+
         let date = message.date().to_string();
 
         let edited = message.edit_hide();
@@ -133,11 +137,7 @@ impl MessageRow {
         let outgoing = message.outgoing();
 
         let file_name = if let Some(telegram) = telegram {
-            if telegram.is_media_downloaded(&message) {
-                telegram.get_media_path(&message)
-            } else {
-                None
-            }
+            telegram.is_media_downloaded(&message)
         } else {
             None
         };

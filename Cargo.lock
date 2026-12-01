@@ -80,6 +80,7 @@ dependencies = [
  "grammers-client",
  "grammers-mtsender",
  "grammers-session",
+ "mime_guess",
  "qrcode",
  "thiserror 2.0.21",
  "tokio",

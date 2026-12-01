@@ -34,14 +34,28 @@ pub(super) fn middle_chunk_chat(frame: &mut Frame, app: &mut App, chunks: &Rc<[R
         .unwrap();
 
     // messages list, should be in any case
-    let mut list_items = Vec::new();
-    app.messages.as_ref().unwrap().iter().for_each(|message| {
-        list_items.push(ListItem::new(Line::from(vec![
-            THEME.span(styles::INFO_STYLE, &message.sender_name),
-            THEME.span(styles::KEYWORD, format!(": {}", message.text)),
-            THEME.span(styles::DIMMED, format!(" at {}", message.date)),
-        ])));
-    });
+    let list_items = {
+        let audio = app.audio_player.lock().unwrap();
+        let progress = audio.progress();
+        app.messages
+            .as_ref()
+            .unwrap()
+            .iter()
+            .map(|message| {
+                let mut spans = vec![
+                    THEME.span(styles::INFO_STYLE, &message.sender_name),
+                    THEME.span(styles::KEYWORD, format!(": {}", message.text)),
+                ];
+                if let Some((matches_message, label)) = &progress {
+                    if message.voice_message && matches_message(message) {
+                        spans.insert(1, THEME.span(styles::INFO_STYLE, format!(" {label}")));
+                    }
+                }
+                spans.push(THEME.span(styles::DIMMED, format!(" at {}", message.date)));
+                ListItem::new(Line::from(spans))
+            })
+            .collect::<Vec<_>>()
+    };
     let list = List::new(list_items)
         .highlight_symbol("> ")
         .highlight_style(THEME.style("selected"))
@@ -144,7 +158,6 @@ pub(super) fn watch_task_block(frame: &mut Frame, message: &MessageRow) {
     .centered()
     .block(Block::bordered().style(THEME.style(UNFOCUSED_BORDER)));
 
-    println!("{}", message.text);
     let text = Paragraph::new(THEME.line(styles::KEYWORD, &message.text))
         .block(Block::bordered().style(THEME.style(FOCUSED_BORDER)));
 

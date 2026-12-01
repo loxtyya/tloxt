@@ -1,6 +1,6 @@
 #![allow(dead_code)]
 
-mod audio_player;
+pub(crate) mod audio_player;
 mod render;
 mod run_app;
 
