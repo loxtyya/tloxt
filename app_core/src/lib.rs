@@ -1,6 +1,7 @@
 pub mod auth;
 pub mod chats;
 pub mod config;
+pub mod media;
 pub mod update;
 
 pub use chats::send_message;
@@ -22,8 +23,6 @@ pub struct Telegram {
     pub config: Config,
 
     pub updates: UpdateStream,
-
-    pub choosed_chat_index: u16,
 }
 
 impl Telegram {
@@ -75,8 +74,6 @@ impl Telegram {
             dialogs,
             config,
             updates,
-
-            choosed_chat_index: 0,
         })
     }
 }

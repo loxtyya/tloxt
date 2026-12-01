@@ -11,7 +11,7 @@ use grammers_client::{
 };
 use grammers_session::types::PeerRef;
 
-use crate::{AppResult, Telegram};
+use crate::{AppResult, Telegram, media::is_voice_message};
 
 pub async fn send_message(client: &Client, peer: PeerRef, message: &str) -> AppResult<()> {
     client.send_message(peer, message).await?;
@@ -211,7 +211,7 @@ impl Telegram {
             let muted = match &dialog.raw {
                 tl::enums::Dialog::Dialog(dialog) => match &dialog.notify_settings {
                     tl::enums::PeerNotifySettings::Settings(s) => {
-                        s.mute_until.map_or(false, |until| until > now)
+                        s.mute_until.map_or_else(|| false, |until| until > now)
                     }
                 },
                 _ => false,
@@ -312,30 +312,6 @@ impl Telegram {
         let _ = self.client.edit_message(peer, message_id, input).await;
     }
 
-    pub async fn dowload_message_media(&self, message: &MessageRow) {
-        let message = match self.get_message(message).await {
-            Some(message) => message,
-            None => return,
-        };
-        match message.media() {
-            Some(grammers_client::media::Media::Document(_)) => {
-                if is_voice_message(&message) {
-                    message
-                        .download_media(self.get_audio_path(message.id()))
-                        .await
-                        .unwrap();
-                }
-            }
-            Some(grammers_client::media::Media::Photo(_)) => {
-                message
-                    .download_media(self.get_photo_path(message.id()))
-                    .await
-                    .unwrap();
-            }
-            _ => (),
-        }
-    }
-
     pub async fn delete_message(&self, message: &MessageRow) {
         let message = match self.get_message(message).await {
             Some(message) => message,
@@ -369,7 +345,7 @@ impl Telegram {
         Ok(message_vec)
     }
 
-    async fn get_message(&self, message: &MessageRow) -> Option<Message> {
+    pub(crate) async fn get_message(&self, message: &MessageRow) -> Option<Message> {
         let message = self
             .client
             .get_messages_by_id(message.peer_id, &[message.id])
@@ -379,42 +355,6 @@ impl Telegram {
         {
             return Some(message.to_owned());
         }
-        None
-    }
-
-    /// Gets message and buffers where voice message will be written
-    /// Returns duration of voice message
-    async fn dowload_voice_message(&self, message: &Message, buf: &mut Vec<u8>) -> f64 {
-        if let Some(grammers_client::media::Media::Document(doc)) = message.media() {
-            let mut download = self.client.iter_download(&doc);
-
-            while let Some(chunk) = download.next().await.unwrap() {
-                buf.extend_from_slice(&chunk);
-            }
-            return doc.duration().unwrap();
-        }
-        0.0
-    }
-
-    fn get_audio_path(&self, id: i32) -> String {
-        let mut download_path = self.config.media_download_path.clone();
-        download_path.push_str(format!("audio_message_{}.ogg", id).as_str());
-
-        download_path
-    }
-
-    fn get_photo_path(&self, id: i32) -> String {
-        let mut download_path = self.config.media_download_path.clone();
-        download_path.push_str(format!("photo_{}.jpg", id).as_str());
-        download_path
-    }
-
-    // TODO:
-    fn is_media_downloaded(&self, _message: &Message) -> bool {
-        false
-    }
-
-    fn get_media_path(&self, _message: &Message) -> Option<String> {
         None
     }
 }
@@ -430,22 +370,5 @@ impl Display for Presence {
             "hidden" => write!(f, " hidden "),
             _ => write!(f, ""),
         }
-    }
-}
-
-/// Checks if the message's media is voice message
-fn is_voice_message(message: &Message) -> bool {
-    if let Some(grammers_client::media::Media::Document(doc)) = message.media() {
-        match &doc.raw.document {
-            Some(tl::enums::Document::Document(d)) => d.attributes.iter().any(|attr| {
-                matches!(
-                    attr,
-                    tl::enums::DocumentAttribute::Audio(audio) if audio.voice
-                )
-            }),
-            _ => false,
-        }
-    } else {
-        false
     }
 }
