@@ -1,4 +1,5 @@
 pub mod auth;
+mod cache;
 pub mod chats;
 pub mod config;
 pub mod media;
@@ -9,17 +10,26 @@ pub use update::handle_update;
 
 type AppResult<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
-use std::sync::Arc;
+use std::{collections::HashMap, sync::Arc};
 
 use grammers_client::{Client, SenderPool, client::UpdateStream};
 use grammers_mtsender::{ConnectionParams, UpdatesConfiguration};
-use grammers_session::storages::SqliteSession;
+use grammers_session::{storages::SqliteSession, types::PeerId};
 
-use crate::{auth::qr_login, chats::DialogRow, config::Config};
+use crate::{
+    auth::qr_login,
+    cache::Cache,
+    chats::{ChatHistory, DialogPages, DialogRow, MessageRow},
+    config::Config,
+};
 
 pub struct Telegram {
     pub client: Client,
     pub dialogs: Vec<DialogRow>,
+    dialog_pages: DialogPages,
+    cache: Cache,
+    histories: HashMap<PeerId, ChatHistory>,
+    search_results: Vec<MessageRow>,
     pub config: Config,
 
     pub updates: UpdateStream,
@@ -55,10 +65,10 @@ impl Telegram {
         tokio::spawn(runner.run());
 
         // connecting to telegram before even start the app
-        // catch_up is false because we don't need updates while user was offline
+        // Replay changes received while the persisted cache was offline.
         println!("\nConnecting to Telegram...");
         let mut updates = client
-            .stream_updates(updates, UpdatesConfiguration { catch_up: false })
+            .stream_updates(updates, UpdatesConfiguration { catch_up: true })
             .await?;
         // Authentication
         if !client.is_authorized().await? {
@@ -74,13 +84,23 @@ impl Telegram {
             println!("Existing session loaded!");
         }
 
-        let dialogs = Telegram::get_dialogs(&client).await.unwrap();
-
-        Ok(Telegram {
+        let account = client.get_me().await?.id().bare_id_unchecked();
+        let cache = Cache::new(&config.cache_path, account);
+        let saved = cache.load().await?;
+        let dialog_pages = DialogPages::new(&client);
+        let mut telegram = Telegram {
             client,
-            dialogs,
+            dialogs: saved.dialogs,
+            dialog_pages,
+            histories: saved.histories,
+            cache,
+            search_results: Vec::new(),
             config,
             updates,
-        })
+        };
+        if telegram.dialogs.is_empty() {
+            telegram.load_next_dialogs().await?;
+        }
+        Ok(telegram)
     }
 }

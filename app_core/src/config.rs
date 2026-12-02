@@ -1,4 +1,7 @@
-use std::io::{self, Write};
+use std::{
+    io::{self, Write},
+    path::PathBuf,
+};
 
 use crate::AppResult;
 
@@ -8,6 +11,7 @@ pub struct Config {
     pub api_hash: String,
     // contains path for session datas
     pub session_save_path: String,
+    pub cache_path: PathBuf,
 
     // path for downloading media
     pub media_download_path: String,
@@ -57,6 +61,9 @@ impl Config {
             api_id,
             api_hash,
             session_save_path,
+            cache_path: std::env::var_os("CACHE_PATH")
+                .filter(|path| !path.is_empty())
+                .map_or_else(|| PathBuf::from("./telegram-cache"), PathBuf::from),
             media_download_path,
         }
     }

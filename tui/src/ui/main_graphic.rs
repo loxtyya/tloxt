@@ -12,7 +12,7 @@ use ratatui::{
 use crate::{
     THEME,
     app::{App, AppState},
-    ui::extra_graphic::centered_rect,
+    ui::{chats_widget, extra_graphic::centered_rect},
 };
 
 pub(super) fn middle_chunk_chat(frame: &mut Frame, app: &mut App, chunks: &Rc<[Rect]>) {
@@ -21,25 +21,26 @@ pub(super) fn middle_chunk_chat(frame: &mut Frame, app: &mut App, chunks: &Rc<[R
         .split(chunks[1]);
 
     // list of dialogs
-    let list = List::new(app.chats.clone())
+    let list = List::new(chats_widget(&app.telegram.dialogs))
         .highlight_symbol("> ")
         .highlight_style(THEME.style("selected"))
         .block(Block::bordered().style(THEME.style(styles::UNFOCUSED_BORDER)));
     frame.render_stateful_widget(list, chunks_hor[0], &mut app.chosen_chat);
 
     let dialog = app
-        .telegram
-        .dialogs
-        .get(app.chosen_chat.selected().unwrap())
-        .unwrap();
+        .chosen_chat
+        .selected()
+        .and_then(|index| app.telegram.dialogs.get(index));
+    let messages = match app.app_state {
+        AppState::SearchResultGlobal | AppState::SearchResultLocal => app.telegram.search_results(),
+        _ => dialog.map_or(&[][..], |dialog| app.telegram.chat_messages(dialog.id)),
+    };
 
     // messages list, should be in any case
     let list_items = {
         let audio = app.audio_player.lock().unwrap();
         let progress = audio.progress();
-        app.messages
-            .as_ref()
-            .unwrap()
+        messages
             .iter()
             .map(|message| {
                 let mut spans = vec![
@@ -65,17 +66,26 @@ pub(super) fn middle_chunk_chat(frame: &mut Frame, app: &mut App, chunks: &Rc<[R
         .split(chunks_hor[1]);
 
     // name of the chat if format [Name Status]
-    let status = match &dialog.status {
-        Some(status) => status.to_string(),
-        None => "".to_string(),
+    let heading = if matches!(app.app_state, AppState::SearchResultGlobal) {
+        "Search results".to_owned()
+    } else {
+        dialog.map_or_else(String::new, |dialog| {
+            let status = dialog
+                .status
+                .as_ref()
+                .map(ToString::to_string)
+                .unwrap_or_default();
+            format!("{}{status}", dialog.name)
+        })
     };
-    let chat_name =
-        Paragraph::new(THEME.line(styles::INFO_STYLE, format!("{}{}", dialog.name, status)))
-            .block(Block::bordered().style(THEME.style(styles::WARNING_STYLE)));
+    let chat_name = Paragraph::new(THEME.line(styles::INFO_STYLE, heading))
+        .block(Block::bordered().style(THEME.style(styles::WARNING_STYLE)));
     frame.render_widget(chat_name, chunks_chat[0]);
 
     // if it's channel app chould have only messages and no field for writing
-    match dialog.is_channel {
+    match dialog.is_none_or(|dialog| dialog.is_channel)
+        || matches!(app.app_state, AppState::SearchResultGlobal)
+    {
         false => {
             let chunks_user_chat =
                 Layout::vertical([Constraint::Percentage(90), Constraint::Percentage(10)])
@@ -84,7 +94,7 @@ pub(super) fn middle_chunk_chat(frame: &mut Frame, app: &mut App, chunks: &Rc<[R
             frame.render_stateful_widget(
                 list,
                 chunks_user_chat[0],
-                &mut app.chosen_message.unwrap(),
+                app.chosen_message.as_mut().unwrap(),
             );
 
             let mut user_input_block = Block::bordered();
@@ -109,16 +119,18 @@ pub(super) fn middle_chunk_chat(frame: &mut Frame, app: &mut App, chunks: &Rc<[R
             frame.render_widget(user_input, chunks_user_chat[1]);
         }
         true => {
-            frame.render_stateful_widget(list, chunks_chat[1], &mut app.chosen_message.unwrap());
+            frame.render_stateful_widget(
+                list,
+                chunks_chat[1],
+                app.chosen_message.as_mut().unwrap(),
+            );
         }
     }
 
     if matches!(app.app_state, AppState::WatchingMessage) {
         // get the selected message
         let message = app
-            .messages
-            .as_ref()
-            .unwrap()
+            .visible_messages()
             .get(app.chosen_message.unwrap().selected().unwrap())
             .unwrap();
 
@@ -127,8 +139,7 @@ pub(super) fn middle_chunk_chat(frame: &mut Frame, app: &mut App, chunks: &Rc<[R
 }
 
 pub(super) fn middle_chunk_dialogs(frame: &mut Frame, app: &mut App, chunks: &Rc<[Rect]>) {
-    // app.chats are listitems vec, creating list from them
-    let list = List::new(app.chats.clone())
+    let list = List::new(chats_widget(&app.telegram.dialogs))
         .highlight_symbol("> ")
         .highlight_style(THEME.style("selected"))
         .block(Block::bordered().style(THEME.style(styles::FOCUSED_BORDER)));

@@ -8,12 +8,11 @@ mod run_app;
 
 use std::sync::Mutex;
 
-use app_core::chats::DialogRow;
 use app_core::{Telegram, chats::MessageRow};
-use ratatui::widgets::{ListItem, ListState};
+use grammers_client::session::types::PeerRef;
+use ratatui::widgets::ListState;
 
 use crate::app::audio_player::AudioPlayer;
-use crate::ui::chats_widget;
 
 pub enum AppState {
     // when user it watching only dialogs
@@ -40,42 +39,29 @@ pub struct App {
     pub telegram: Telegram,
     pub should_quit: bool,
 
-    // vec of chats interface and current choosed chat
-    pub chats: Vec<ListItem<'static>>,
     pub chosen_chat: ListState,
-
-    // only if some chat is opened
-    pub messages: Option<Vec<MessageRow>>,
-    pub messages_widget: Option<Vec<ListItem<'static>>>,
     pub chosen_message: Option<ListState>,
-    // if some chat is opened and current app state is input
     pub input: Option<String>,
 
     pub audio_player: Mutex<AudioPlayer>,
     media_preview: Option<media_preview::MediaPreview>,
     photo_graphics: photo_graphics::PhotoGraphics,
-    refresh_watched_chat: bool,
 }
 
 impl App {
     pub fn new(telegram: Telegram) -> Self {
-        let chats = chats_widget(&telegram.dialogs);
         let mut chosen_chat = ListState::default();
-        chosen_chat.select(Some(0));
+        chosen_chat.select((!telegram.dialogs.is_empty()).then_some(0));
         App {
             app_state: AppState::Dialogs,
             telegram,
             should_quit: false,
-            chats,
             chosen_chat,
-            messages: None,
-            messages_widget: None,
             chosen_message: None,
             input: None,
             audio_player: Mutex::new(AudioPlayer::new()),
             media_preview: None,
             photo_graphics: Default::default(),
-            refresh_watched_chat: false,
         }
     }
 
@@ -89,7 +75,21 @@ impl App {
             .is_some_and(|preview| preview.draw(frame, area, &self.photo_graphics))
     }
 
-    pub fn get_dialogs(&self) -> &[DialogRow] {
-        &self.telegram.dialogs
+    fn selected_peer(&self) -> Option<PeerRef> {
+        self.chosen_chat
+            .selected()
+            .and_then(|index| self.telegram.dialogs.get(index))
+            .map(|dialog| dialog.id)
+    }
+
+    pub(crate) fn visible_messages(&self) -> &[MessageRow] {
+        match self.app_state {
+            AppState::SearchResultGlobal | AppState::SearchResultLocal => {
+                self.telegram.search_results()
+            }
+            _ => self
+                .selected_peer()
+                .map_or(&[], |peer| self.telegram.chat_messages(peer)),
+        }
     }
 }

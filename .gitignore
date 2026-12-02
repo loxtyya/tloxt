@@ -3,3 +3,4 @@
 telegram.session
 /tui/telegram.session
 profile.json.gz
+telegram-cache/
