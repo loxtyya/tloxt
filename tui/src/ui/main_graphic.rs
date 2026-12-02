@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use app_core::chats::MessageRow;
-use opaline::names::styles::{self, FOCUSED_BORDER, UNFOCUSED_BORDER};
+use opaline::names::styles::{self, UNFOCUSED_BORDER};
 use ratatui::{
     Frame,
     layout::{Constraint, Layout, Rect},
@@ -122,7 +122,7 @@ pub(super) fn middle_chunk_chat(frame: &mut Frame, app: &mut App, chunks: &Rc<[R
             .get(app.chosen_message.unwrap().selected().unwrap())
             .unwrap();
 
-        watch_task_block(frame, message);
+        watch_task_block(frame, app, message);
     }
 }
 
@@ -135,39 +135,47 @@ pub(super) fn middle_chunk_dialogs(frame: &mut Frame, app: &mut App, chunks: &Rc
     frame.render_stateful_widget(list, chunks[1], &mut app.chosen_chat);
 }
 
-pub(super) fn watch_task_block(frame: &mut Frame, message: &MessageRow) {
-    let popup_block = Block::bordered()
-        .title("Wathicng message")
+pub(super) fn watch_task_block(frame: &mut Frame, app: &App, message: &MessageRow) {
+    let popup = Block::bordered()
+        .title("Message")
         .style(THEME.style(styles::FOCUSED_BORDER));
-
-    let area = centered_rect(60, 25, frame.area());
+    let area = centered_rect(90, 85, frame.area());
+    let content = popup.inner(area);
     frame.render_widget(Clear, area);
-    frame.render_widget(popup_block, area);
+    frame.render_widget(popup, area);
 
-    let chunks = Layout::vertical([
-        Constraint::Percentage(30),
-        Constraint::Percentage(50),
-        Constraint::Percentage(20),
+    let has_caption = !message.text.is_empty() && message.text != "Message type not supported yet";
+    let [header, body, caption, help] = Layout::vertical([
+        Constraint::Length(1),
+        Constraint::Fill(1),
+        Constraint::Length(u16::from(has_caption)),
+        Constraint::Length(1),
     ])
-    .split(area);
+    .areas(content);
 
-    let tittle_text = Paragraph::new(Line::from(vec![
-        THEME.span(styles::ERROR_STYLE, &message.sender_name),
-        THEME.span(styles::INFO_STYLE, &message.date),
+    let sender = Paragraph::new(Line::from(vec![
+        THEME.span(styles::INFO_STYLE, &message.sender_name),
+        THEME.span(styles::DIMMED, format!("  {}", message.date)),
     ]))
-    .centered()
-    .block(Block::bordered().style(THEME.style(UNFOCUSED_BORDER)));
+    .centered();
+    frame.render_widget(sender, header);
 
-    let text = Paragraph::new(THEME.line(styles::KEYWORD, &message.text))
-        .block(Block::bordered().style(THEME.style(FOCUSED_BORDER)));
+    let caption_text = Paragraph::new(THEME.line(styles::KEYWORD, &message.text))
+        .wrap(ratatui::widgets::Wrap { trim: true });
+    if app.draw_media_preview(frame, body) {
+        frame.render_widget(caption_text, caption);
+    } else {
+        frame.render_widget(caption_text, body);
+    }
 
-    let suggestion =
-        Paragraph::new(THEME.line(styles::WARNING_STYLE, "<D> to delete <W> to download"))
-            .centered();
-
-    frame.render_widget(tittle_text, chunks[0]);
-    frame.render_widget(text, chunks[1]);
-    frame.render_widget(suggestion, chunks[2]);
+    frame.render_widget(
+        Paragraph::new(THEME.line(
+            styles::WARNING_STYLE,
+            "Esc / q  Close   w  Download   d  Delete",
+        ))
+        .centered(),
+        help,
+    );
 }
 
 pub(super) fn middle_chunk_search(frame: &mut Frame<'_>, app: &mut App, _chunks: &[Rect]) {
@@ -190,7 +198,7 @@ pub(super) fn middle_chunk_search(frame: &mut Frame<'_>, app: &mut App, _chunks:
         None => "",
     };
     let text = Paragraph::new(THEME.line(styles::KEYWORD, text))
-        .block(Block::bordered().style(THEME.style(FOCUSED_BORDER)));
+        .block(Block::bordered().style(THEME.style(styles::FOCUSED_BORDER)));
 
     frame.render_widget(tittle_text, chunks[0]);
     frame.render_widget(text, chunks[1]);

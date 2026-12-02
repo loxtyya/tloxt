@@ -1,6 +1,8 @@
 #![allow(dead_code)]
 
 pub(crate) mod audio_player;
+mod media_preview;
+mod photo_graphics;
 mod render;
 mod run_app;
 
@@ -50,6 +52,9 @@ pub struct App {
     pub input: Option<String>,
 
     pub audio_player: Mutex<AudioPlayer>,
+    media_preview: Option<media_preview::MediaPreview>,
+    photo_graphics: photo_graphics::PhotoGraphics,
+    refresh_watched_chat: bool,
 }
 
 impl App {
@@ -68,7 +73,20 @@ impl App {
             chosen_message: None,
             input: None,
             audio_player: Mutex::new(AudioPlayer::new()),
+            media_preview: None,
+            photo_graphics: Default::default(),
+            refresh_watched_chat: false,
         }
+    }
+
+    pub(crate) fn draw_media_preview(
+        &self,
+        frame: &mut ratatui::Frame,
+        area: ratatui::layout::Rect,
+    ) -> bool {
+        self.media_preview
+            .as_ref()
+            .is_some_and(|preview| preview.draw(frame, area, &self.photo_graphics))
     }
 
     pub fn get_dialogs(&self) -> &[DialogRow] {

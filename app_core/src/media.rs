@@ -69,9 +69,9 @@ impl Telegram {
             }
         }
 
-        if media_type.is_empty() {
-            media_type.push_str("[Document]");
-        }
+        // if media_type.is_empty() {
+        //     media_type.push_str("[Document]");
+        // }
 
         media_type
     }

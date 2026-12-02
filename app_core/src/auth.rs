@@ -1,7 +1,13 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use grammers_client::{Client, client::UpdateStream, tl, update::Update};
+use grammers_client::{
+    Client,
+    client::{PasswordToken, SignInError, UpdateStream},
+    tl,
+    update::Update,
+};
+use grammers_session::{Session, storages::SqliteSession};
 use qrcode::{QrCode, render::unicode};
 
 use crate::AppResult;
@@ -16,8 +22,36 @@ fn print_qr(url: &str) -> AppResult<()> {
     Ok(())
 }
 
+async fn enter_password(client: &Client) -> AppResult<()> {
+    let mut token = PasswordToken::new(
+        client
+            .invoke(&tl::functions::account::GetPassword {})
+            .await?
+            .into(),
+    );
+
+    loop {
+        let password = tokio::task::spawn_blocking(|| {
+            rpassword::prompt_password("Telegram two-step verification password: ")
+        })
+        .await??;
+        match client.check_password(token, password).await {
+            Ok(_) => {
+                println!("Successfully authorized!");
+                return Ok(());
+            }
+            Err(SignInError::InvalidPassword(retry_token)) => {
+                println!("Incorrect password. Try again.");
+                token = retry_token;
+            }
+            Err(error) => return Err(error.into()),
+        }
+    }
+}
+
 pub async fn qr_login(
     client: &Client,
+    session: &SqliteSession,
     updates: &mut UpdateStream,
     api_id: i32,
     api_hash: &str,
@@ -70,7 +104,13 @@ pub async fn qr_login(
 
         println!("\nQR accepted. Completing login...");
 
-        let result = client.invoke(&request).await?;
+        let result = match client.invoke(&request).await {
+            Ok(result) => result,
+            Err(error) if error.is("SESSION_PASSWORD_NEEDED") => {
+                return enter_password(client).await;
+            }
+            Err(error) => return Err(error.into()),
+        };
 
         let authorization = match result {
             tl::enums::auth::LoginToken::Success(success) => success.authorization,
@@ -82,12 +122,19 @@ pub async fn qr_login(
                     token: migrate.token,
                 };
 
-                match client.invoke_in_dc(migrate.dc_id, &import).await? {
-                    tl::enums::auth::LoginToken::Success(success) => success.authorization,
-
-                    other => {
+                match client.invoke_in_dc(migrate.dc_id, &import).await {
+                    Ok(tl::enums::auth::LoginToken::Success(success)) => {
+                        session.set_home_dc_id(migrate.dc_id).await?;
+                        success.authorization
+                    }
+                    Err(error) if error.is("SESSION_PASSWORD_NEEDED") => {
+                        session.set_home_dc_id(migrate.dc_id).await?;
+                        return enter_password(client).await;
+                    }
+                    Ok(other) => {
                         return Err(format!("Unexpected import response: {other:?}").into());
                     }
+                    Err(error) => return Err(error.into()),
                 }
             }
 

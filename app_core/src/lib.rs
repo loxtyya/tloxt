@@ -62,7 +62,14 @@ impl Telegram {
             .await?;
         // Authentication
         if !client.is_authorized().await? {
-            qr_login(&client, &mut updates, config.api_id, &config.api_hash).await?;
+            qr_login(
+                &client,
+                &session,
+                &mut updates,
+                config.api_id,
+                &config.api_hash,
+            )
+            .await?;
         } else {
             println!("Existing session loaded!");
         }

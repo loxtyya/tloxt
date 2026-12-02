@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::{io::Write, time::Duration};
 
 use app_core::{chats::MessageRow, handle_update, send_message, update::UpdateHandle};
 use crossterm::event::{Event, EventStream, KeyCode};
@@ -8,19 +8,21 @@ use ratatui::{backend::Backend, widgets::ListState};
 use tokio::sync::mpsc;
 
 use crate::{
-    app::{App, AppState, audio_player::AudioMode},
+    app::{App, AppState, audio_player::AudioMode, media_preview::MediaPreview},
     ui::chats_widget,
 };
 
 impl App {
     /// The main function of running app that init render, handle all update and other
-    pub async fn run_app<B: Backend>(
+    pub async fn run_app<B: Backend + Write>(
         &mut self,
         terminal: &mut ratatui::Terminal<B>,
     ) -> Result<(), Box<dyn std::error::Error>>
     where
         <B as Backend>::Error: 'static,
     {
+        self.photo_graphics.detect();
+
         // async way of getting terminal events
         let mut terminal_events = EventStream::new();
         let mut playback_tick = tokio::time::interval(Duration::from_millis(200));
@@ -29,14 +31,23 @@ impl App {
         // Канал для результатов фоновых задач (например, загрузка данных)
         let (update_tx, mut update_rx) = mpsc::channel::<UpdateHandle>(100);
 
-        terminal.draw(|frame| self.draw(frame))?;
+        self.draw_terminal(terminal, false)?;
         while !self.should_quit {
             let playing = self.audio_player.lock().unwrap().audio_mode == AudioMode::Playing;
             tokio::select! {
+                _ = async {
+                    match self.media_preview.as_mut() {
+                        Some(preview) => preview.changed().await,
+                        None => std::future::pending::<()>().await,
+                    }
+                } => {
+                    self.draw_terminal(terminal, false)?;
+                }
+
                 // user input
                 Some(Ok(event)) = terminal_events.next() => {
                     self.handle_event(&event).await;
-                    terminal.draw(|frame| self.draw(frame))?;
+                    self.draw_terminal(terminal, matches!(event, Event::Resize(_, _)))?;
                 }
 
 
@@ -58,26 +69,55 @@ impl App {
                             match self.is_current_chat(&message) {
                                 // TODO: opening chat again => current chosen message clears
                                 // I should make another fn for this
-                                true => self.open_chat().await,
+                                true => self.refresh_open_chat().await,
                                 false => self.send_notification(&message),
                             }
                         },
                         UpdateHandle::EditedMessage(message) => {
                             // TODO: the same
                             if self.is_current_chat(&message) {
-                                self.open_chat().await;
+                                self.refresh_open_chat().await;
                             }
                         },
                         _ => (),
                     }
-                    terminal.draw(|frame| self.draw(frame))?;
+                    self.draw_terminal(terminal, false)?;
                 }
 
                 _ = playback_tick.tick(), if playing => {
                     self.audio_player.lock().unwrap().refresh();
-                    terminal.draw(|frame| self.draw(frame))?;
+                    self.draw_terminal(terminal, false)?;
                 }
             }
+        }
+        Ok(())
+    }
+
+    fn draw_terminal<B: Backend + Write>(
+        &mut self,
+        terminal: &mut ratatui::Terminal<B>,
+        resized: bool,
+    ) -> Result<(), Box<dyn std::error::Error>>
+    where
+        B::Error: 'static,
+    {
+        if self.photo_graphics.visible
+            && (resized || self.media_preview.is_none() || !self.photo_graphics.native())
+        {
+            self.photo_graphics.erase(terminal.backend_mut())?;
+            terminal.clear()?;
+        }
+
+        self.photo_graphics.area.set(None);
+        terminal.draw(|frame| self.draw(frame))?;
+        if self.photo_graphics.area.get().is_some()
+            && !self.photo_graphics.visible
+            && let Some(preview) = &self.media_preview
+            && let Some(shown) =
+                preview.with_photo(|photo| self.photo_graphics.show(photo, terminal.backend_mut()))
+            && !shown?
+        {
+            terminal.draw(|frame| self.draw(frame))?;
         }
         Ok(())
     }
@@ -120,7 +160,7 @@ impl App {
                     // edit message that is chosen now
                     KeyCode::Char('e') => self.editing_message(),
                     // watch message that is chosen now
-                    KeyCode::Char('w') => self.app_state = AppState::WatchingMessage,
+                    KeyCode::Char('w') => self.watch_message(),
                     // play current message, but only if it's voice message
                     KeyCode::Char('p') => {
                         if self.is_voice_message() {
@@ -154,11 +194,14 @@ impl App {
                     _ => (),
                 },
                 AppState::WatchingMessage => match key.code {
-                    KeyCode::Esc | KeyCode::Char('q') => self.app_state = AppState::Messages,
+                    KeyCode::Esc | KeyCode::Char('q') => self.close_message_preview().await,
                     // download media of currently watching message
                     KeyCode::Char('w') => self.download_message().await,
-                    // delete currenty watching message
-                    KeyCode::Char('d') => self.delete_message().await,
+                    KeyCode::Char('d') => {
+                        self.media_preview = None;
+                        self.refresh_watched_chat = false;
+                        self.delete_message().await;
+                    }
                     _ => (),
                 },
                 AppState::SearchMessageGlobal => match key.code {
@@ -390,6 +433,33 @@ impl App {
     fn is_voice_message(&self) -> bool {
         let message = self.get_message();
         message.voice_message
+    }
+
+    fn watch_message(&mut self) {
+        if let Some(message) = self
+            .chosen_message
+            .and_then(|selection| selection.selected())
+            .and_then(|index| self.messages.as_ref()?.get(index))
+        {
+            self.media_preview = Some(MediaPreview::start(&self.telegram, message));
+            self.app_state = AppState::WatchingMessage;
+        }
+    }
+
+    async fn refresh_open_chat(&mut self) {
+        if matches!(self.app_state, AppState::WatchingMessage) {
+            self.refresh_watched_chat = true;
+        } else {
+            self.open_chat().await;
+        }
+    }
+
+    async fn close_message_preview(&mut self) {
+        self.media_preview = None;
+        self.app_state = AppState::Messages;
+        if std::mem::take(&mut self.refresh_watched_chat) {
+            self.open_chat().await;
+        }
     }
 
     async fn download_message(&self) {
