@@ -646,7 +646,16 @@ impl Display for Presence {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self.kind.as_str() {
             "online" => write!(f, " online "),
-            "offline" => write!(f, " last seen at {} ", self.at),
+            "offline" => match chrono::DateTime::from_timestamp(i64::from(self.at), 0) {
+                Some(timestamp) => write!(
+                    f,
+                    " last seen at {} ",
+                    timestamp
+                        .with_timezone(&chrono::Local)
+                        .format("%Y-%m-%d %H:%M")
+                ),
+                None => write!(f, " offline "),
+            },
             "recently" => write!(f, " last seen recently "),
             "week" => write!(f, " last seen in a week "),
             "month" => write!(f, " last seen in a month "),
