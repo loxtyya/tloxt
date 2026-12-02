@@ -10,7 +10,7 @@ use grammers_client::{
 use grammers_session::{Session, storages::SqliteSession};
 use qrcode::{QrCode, render::unicode};
 
-use crate::AppResult;
+use crate::{AppError, AppResult};
 
 fn print_qr(url: &str) -> AppResult<()> {
     let qr = QrCode::new(url.as_bytes())?;
@@ -67,8 +67,8 @@ pub async fn qr_login(
 
         let (token, expires) = match result {
             tl::enums::auth::LoginToken::Token(token) => (token.token, token.expires),
-            other => {
-                return Err(format!("Unexpected QR response: {other:?}").into());
+            _ => {
+                return Err(AppError::UnexpectedLoginResponse("generating the QR code"));
             }
         };
 
@@ -131,15 +131,15 @@ pub async fn qr_login(
                         session.set_home_dc_id(migrate.dc_id).await?;
                         return enter_password(client).await;
                     }
-                    Ok(other) => {
-                        return Err(format!("Unexpected import response: {other:?}").into());
+                    Ok(_) => {
+                        return Err(AppError::UnexpectedLoginResponse("importing the QR login"));
                     }
                     Err(error) => return Err(error.into()),
                 }
             }
 
-            other => {
-                return Err(format!("Unexpected login response: {other:?}").into());
+            _ => {
+                return Err(AppError::UnexpectedLoginResponse("completing the QR login"));
             }
         };
 
@@ -150,7 +150,7 @@ pub async fn qr_login(
             }
 
             tl::enums::auth::Authorization::SignUpRequired(_) => {
-                return Err("Telegram requires account registration.".into());
+                return Err(AppError::RegistrationRequired);
             }
         }
     }

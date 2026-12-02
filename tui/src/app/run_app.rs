@@ -547,7 +547,7 @@ impl App {
 
     async fn download_message(&self) {
         let message = self.get_message();
-        self.telegram.dowload_message_media(message).await;
+        let _ = self.telegram.dowload_message_media(message).await;
     }
 
     async fn delete_message(&mut self) {

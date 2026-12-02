@@ -2,13 +2,14 @@ pub mod auth;
 mod cache;
 pub mod chats;
 pub mod config;
+pub mod error;
 pub mod media;
 pub mod update;
 
 pub use chats::send_message;
 pub use update::handle_update;
 
-type AppResult<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
+pub use error::{AppError, AppResult};
 
 use std::{collections::HashMap, sync::Arc};
 
@@ -37,7 +38,7 @@ pub struct Telegram {
 
 impl Telegram {
     pub async fn new() -> AppResult<Self> {
-        let config = Config::init();
+        let config = Config::init()?;
 
         // Session data's saving
         let session = Arc::new(SqliteSession::open(&config.session_save_path).await?);
@@ -69,7 +70,8 @@ impl Telegram {
         println!("\nConnecting to Telegram...");
         let mut updates = client
             .stream_updates(updates, UpdatesConfiguration { catch_up: true })
-            .await?;
+            .await
+            .map_err(AppError::UpdateStream)?;
         // Authentication
         if !client.is_authorized().await? {
             qr_login(

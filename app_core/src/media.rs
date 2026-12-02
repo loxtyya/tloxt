@@ -1,46 +1,44 @@
 use grammers_client::{media::Media, message::Message, tl};
 use mime_guess::Mime;
 
-use crate::{Telegram, chats::MessageRow};
+use crate::{AppResult, Telegram, chats::MessageRow};
 
 impl Telegram {
     /// Download media from the message or do nothing is there is no media
-    pub async fn dowload_message_media(&self, message: &MessageRow) {
-        let message = match self.get_message(message).await {
-            Some(message) => message,
-            None => return,
+    pub async fn dowload_message_media(&self, message: &MessageRow) -> AppResult<()> {
+        let Some(message) = self.get_message(message).await? else {
+            return Ok(());
         };
         match message.media() {
-            Some(grammers_client::media::Media::Document(_)) => {
-                if is_voice_message(&message) {
-                    message
-                        .download_media(self.get_audio_path(message.id()))
-                        .await
-                        .unwrap();
-                }
-            }
-            Some(_) => {
+            Some(Media::Document(_)) if is_voice_message(&message) => {
                 message
-                    .download_media(self.get_media_path(&message))
-                    .await
-                    .unwrap();
+                    .download_media(self.get_audio_path(message.id()))
+                    .await?;
             }
-            None => (),
+            Some(Media::Document(_)) | None => (),
+            Some(media) => {
+                message
+                    .download_media(self.get_media_path(message.id(), &media))
+                    .await?;
+            }
         }
+        Ok(())
     }
 
-    /// Gets message and buffers where voice message will be written
-    /// Returns duration of voice message
-    pub(crate) async fn dowload_voice_message(&self, message: &Message, buf: &mut Vec<u8>) -> f64 {
-        if let Some(grammers_client::media::Media::Document(doc)) = message.media() {
-            let mut download = self.client.iter_download(&doc);
-
-            while let Some(chunk) = download.next().await.unwrap() {
-                buf.extend_from_slice(&chunk);
-            }
-            return doc.duration().unwrap();
+    /// Downloads voice data and returns its duration.
+    pub(crate) async fn dowload_voice_message(
+        &self,
+        message: &Message,
+        buf: &mut Vec<u8>,
+    ) -> AppResult<f64> {
+        let Some(Media::Document(doc)) = message.media() else {
+            return Ok(0.0);
+        };
+        let mut download = self.client.iter_download(&doc);
+        while let Some(chunk) = download.next().await? {
+            buf.extend_from_slice(&chunk);
         }
-        0.0
+        Ok(doc.duration().unwrap_or_default())
     }
 
     /// Gets media type to show user
@@ -83,29 +81,19 @@ impl Telegram {
         download_path
     }
 
-    // TODO:
     pub(crate) fn is_media_downloaded(&self, message: &Message) -> Option<String> {
-        if let Some(_) = message.media() {
-            let path = self.get_media_path(message);
-            match std::fs::File::open(&path) {
-                Ok(_) => Some(path),
-                Err(_) => None,
-            }
-        } else {
-            None
-        }
+        let media = message.media()?;
+        let path = self.get_media_path(message.id(), &media);
+        std::fs::File::open(&path).ok().map(|_| path)
     }
 
-    pub(crate) fn get_media_path(&self, message: &Message) -> String {
-        let file_extention = get_file_extention(&message.media().unwrap());
-        let file_path = format!(
+    fn get_media_path(&self, message_id: i32, media: &Media) -> String {
+        format!(
             "{}message_{}{}",
             self.config.media_download_path,
-            message.id(),
-            file_extention
-        );
-
-        file_path
+            message_id,
+            get_file_extention(media)
+        )
     }
 }
 
@@ -138,9 +126,7 @@ fn get_file_extention(media: &Media) -> String {
 
 fn get_mime_extension(mime_type: Option<&str>) -> String {
     mime_type
-        .map(|m| {
-            let mime: Mime = m.parse().unwrap();
-            format!(".{}", mime.subtype())
-        })
+        .and_then(|value| value.parse::<Mime>().ok())
+        .map(|mime| format!(".{}", mime.subtype()))
         .unwrap_or_default()
 }

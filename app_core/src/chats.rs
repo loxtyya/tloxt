@@ -13,7 +13,7 @@ use grammers_client::{
 use grammers_session::types::{PeerId, PeerKind, PeerRef};
 use serde::{Deserialize, Serialize};
 
-use crate::{AppResult, Telegram, media::is_voice_message};
+use crate::{AppError, AppResult, Telegram, media::is_voice_message};
 
 pub async fn send_message(client: &Client, peer: PeerRef, message: &str) -> AppResult<()> {
     client.send_message(peer, message).await?;
@@ -129,14 +129,15 @@ impl MessageRow {
         let id = message.id();
         let peer_id = message
             .peer_ref()
-            .await?
-            .ok_or("Message peer is unavailable")?;
+            .await
+            .map_err(|source| AppError::MessagePeer { id, source })?
+            .ok_or(AppError::MissingMessagePeer(id))?;
 
         let voice_message = is_voice_message(&message);
 
         let mut buf = Vec::new();
         let duration = if voice_message && let Some(telegram) = telegram {
-            telegram.dowload_voice_message(&message, &mut buf).await
+            telegram.dowload_voice_message(&message, &mut buf).await?
         } else {
             // if it isn't voice message => don't dowload it
             0.0
@@ -565,8 +566,14 @@ impl Telegram {
         }
     }
 
-    pub async fn edit_message(&mut self, peer: PeerRef, message_id: i32, input: &str) {
-        let _ = self.client.edit_message(peer, message_id, input).await;
+    pub async fn edit_message(
+        &mut self,
+        peer: PeerRef,
+        message_id: i32,
+        input: &str,
+    ) -> AppResult<()> {
+        self.client.edit_message(peer, message_id, input).await?;
+        Ok(())
     }
 
     pub async fn delete_message(&mut self, peer: PeerRef, id: i32) -> AppResult<()> {
@@ -624,17 +631,14 @@ impl Telegram {
         Ok(())
     }
 
-    pub(crate) async fn get_message(&self, message: &MessageRow) -> Option<Message> {
-        let message = self
+    pub(crate) async fn get_message(&self, message: &MessageRow) -> AppResult<Option<Message>> {
+        Ok(self
             .client
             .get_messages_by_id(message.peer_id, &[message.id])
-            .await;
-        if let Ok(message) = message
-            && let Some(Some(message)) = message.first()
-        {
-            return Some(message.to_owned());
-        }
-        None
+            .await?
+            .into_iter()
+            .flatten()
+            .next())
     }
 }
 

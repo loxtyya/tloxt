@@ -11,9 +11,7 @@ static THEME: LazyLock<Theme> = LazyLock::new(|| load_by_name("catppuccin-mocha"
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let telegram = Telegram::new()
-        .await
-        .map_err(|error| error as Box<dyn std::error::Error>)?;
+    let telegram = Telegram::new().await?;
     let mut app = App::new(telegram);
 
     let mut terminal = ratatui::init();
@@ -22,6 +20,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let cache_result = app.telegram.flush_cache().await;
     result?;
-    cache_result.map_err(|error| error as Box<dyn std::error::Error>)?;
+    cache_result?;
     Ok(())
 }

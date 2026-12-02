@@ -1,7 +1,7 @@
 use grammers_client::update::Update;
 use tokio::sync::mpsc;
 
-use crate::chats::MessageRow;
+use crate::{AppError, AppResult, chats::MessageRow};
 
 pub enum UpdateHandle {
     NewMessage(MessageRow),
@@ -9,27 +9,18 @@ pub enum UpdateHandle {
     Other(String),
 }
 
-pub async fn handle_update(update: Update, sender: mpsc::Sender<UpdateHandle>) {
-    match update {
+pub async fn handle_update(update: Update, sender: mpsc::Sender<UpdateHandle>) -> AppResult<()> {
+    let update = match update {
         Update::NewMessage(message) => {
-            sender.send(new_message(message).await).await.unwrap();
+            UpdateHandle::NewMessage(MessageRow::new(None, message.into_inner()).await?)
         }
-        Update::MessageEdited(message) => sender.send(edited_message(message).await).await.unwrap(),
-        _ => {
-            sender
-                .send(UpdateHandle::Other("".to_string()))
-                .await
-                .unwrap();
+        Update::MessageEdited(message) => {
+            UpdateHandle::EditedMessage(MessageRow::new(None, message.into_inner()).await?)
         }
-    }
-}
-
-async fn new_message(message: grammers_client::update::Message) -> UpdateHandle {
-    let message_row = MessageRow::new(None, message.into_inner()).await.unwrap();
-    UpdateHandle::NewMessage(message_row)
-}
-
-async fn edited_message(message: grammers_client::update::Message) -> UpdateHandle {
-    let message_row = MessageRow::new(None, message.into_inner()).await.unwrap();
-    UpdateHandle::EditedMessage(message_row)
+        _ => UpdateHandle::Other(String::new()),
+    };
+    sender
+        .send(update)
+        .await
+        .map_err(|_| AppError::UpdateReceiverClosed)
 }

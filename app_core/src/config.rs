@@ -3,7 +3,7 @@ use std::{
     path::PathBuf,
 };
 
-use crate::AppResult;
+use crate::{AppError, AppResult};
 
 /// Struct that contains datas from .env file
 pub struct Config {
@@ -28,24 +28,31 @@ fn input(prompt: &str) -> AppResult<String> {
 }
 
 impl Config {
-    pub fn init() -> Self {
+    pub fn init() -> AppResult<Self> {
         // init datas from .env file
         dotenvy::dotenv().ok();
 
-        // get api id from .env file or let user to write api id if it isn't found in .env file
         let api_id = match std::env::var("API_ID") {
-            Ok(id) => id.parse().unwrap(),
-            Err(_) => input("API ID: ")
-                .expect("Unable to read api id")
-                .parse()
-                .unwrap(),
+            Ok(id) => id,
+            Err(_) => input("API ID: ")?,
         };
+        let api_id: i32 = api_id
+            .trim()
+            .parse()
+            .map_err(|source| AppError::InvalidApiId {
+                source: Some(source),
+            })?;
+        if api_id <= 0 {
+            return Err(AppError::InvalidApiId { source: None });
+        }
 
-        // get api hash from .env file or let user to write api hash if it isn't found in .env file
         let api_hash = match std::env::var("API_HASH") {
             Ok(hash) => hash,
-            Err(_) => input("API HASH: ").expect("Unable to read api hash"),
+            Err(_) => input("API HASH: ")?,
         };
+        if api_hash.trim().is_empty() {
+            return Err(AppError::MissingApiHash);
+        }
 
         let session_save_path = match std::env::var("SESSION_SAVE_PATH") {
             Ok(path) => path,
@@ -57,7 +64,7 @@ impl Config {
             Err(_) => "~/Downloads/".to_owned(),
         };
 
-        Config {
+        Ok(Config {
             api_id,
             api_hash,
             session_save_path,
@@ -65,6 +72,6 @@ impl Config {
                 .filter(|path| !path.is_empty())
                 .map_or_else(|| PathBuf::from("./telegram-cache"), PathBuf::from),
             media_download_path,
-        }
+        })
     }
 }
